@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getClient } from "@/lib/clients";
-import { getReviewLink } from "@/lib/feedback";
+import { getReviewLink, reviewDomain } from "@/lib/feedback";
 import { reviewPages } from "@/lib/feedback-pages";
 
 export const maxDuration = 60;
@@ -12,5 +12,5 @@ export async function GET(req: NextRequest) {
   const client = slug ? await getClient(slug) : null;
   if (!slug || !client) return NextResponse.json({ error: "Client not found" }, { status: 404 });
   const token = await getReviewLink(slug);
-  return NextResponse.json({ pages: await reviewPages(client.domain, `${req.nextUrl.origin}/review/${token}`) });
+  return NextResponse.json({ pages: await reviewPages(reviewDomain(client), `${req.nextUrl.origin}/review/${token}`) });
 }

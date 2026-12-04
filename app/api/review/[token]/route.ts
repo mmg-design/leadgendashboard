@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isTeamRequest } from "@/lib/viewer";
-import { clientForToken, createFeedback, getFeedback, isClientHost, listFeedback, savePhoto, setSlackThread, type Anchor, type Device } from "@/lib/feedback";
+import { clientForToken, createFeedback, getFeedback, isReviewHost, listFeedback, reviewDomain, savePhoto, setSlackThread, type Anchor, type Device } from "@/lib/feedback";
 import { photoPath } from "@/lib/feedback-photo";
 import { queueFeedbackEmail, sweepFeedbackEmails } from "@/lib/feedback-email";
 import { notifyNewFeedback } from "@/lib/slack";
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   const isTeam = await isTeamRequest(req.cookies);
   sweepFeedbackEmails();
   return NextResponse.json({
-    client: { name: client.name, domain: client.domain, iconUrl: client.iconUrl || null, slug: client.slug },
+    client: { name: client.name, domain: reviewDomain(client), iconUrl: client.iconUrl || null, slug: client.slug },
     isTeam,
     comments: await listFeedback(client.slug),
     // Link to the client's progress page, once the team has shared it.
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch {
     return NextResponse.json({ error: "Missing page." }, { status: 400 });
   }
-  if (!isClientHost(pageUrl.hostname, client.domain)) return NextResponse.json({ error: "That page isn't on this site." }, { status: 400 });
+  if (!isReviewHost(pageUrl.hostname, client)) return NextResponse.json({ error: "That page isn't on this site." }, { status: 400 });
 
   const a = input.anchor as Partial<Anchor> | undefined;
   const num = (v: unknown, max = 1e6) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);

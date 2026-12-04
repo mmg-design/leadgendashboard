@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { clientForToken, isClientHost, siteOrigin } from "@/lib/feedback";
+import { clientForToken, isClientHost, isReviewHost, reviewDomain, siteOrigin } from "@/lib/feedback";
+import type { ClientConfig } from "@/lib/clients";
 import { REVIEW_OVERLAY_JS } from "@/lib/review-overlay";
 import { assetPath, rewriteHtmlAssets } from "@/lib/review-assets";
 
@@ -34,8 +35,8 @@ function escapeAttr(s: string) {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-function rewrite(html: string, pageUrl: URL, appOrigin: string, token: string, domain: string) {
-  const isClient = (u: URL) => /^https?:$/.test(u.protocol) && isClientHost(u.hostname, domain);
+function rewrite(html: string, pageUrl: URL, appOrigin: string, token: string, client: ClientConfig) {
+  const isClient = (u: URL) => /^https?:$/.test(u.protocol) && isReviewHost(u.hostname, client);
   let out = rewriteHtmlAssets(html, pageUrl, isClient, (u) => assetPath(appOrigin, token, u))
     // The page's own CSP/base would fight ours.
     .replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, "")
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   const client = await clientForToken(token);
   if (!client) return page("This review link isn't valid anymore. Ask MMG Studio for a new one.", 404);
 
-  const origin = siteOrigin(client.domain);
+  const origin = siteOrigin(reviewDomain(client));
   const search = new URLSearchParams(req.nextUrl.searchParams);
   const target = new URL(`${origin}/${path.map(encodeURIComponent).join("/")}${search.size ? `?${search}` : ""}`);
 
@@ -90,14 +91,15 @@ export async function GET(req: NextRequest, { params }: Params) {
   // The saved domain now redirects to a different site (a domain change, like
   // 2spsportsperformance.com -> 2spsports.com). Sending the frame there fails,
   // since most sites refuse to load inside another page, so say what happened.
-  if (!isClientHost(finalUrl.hostname, client.domain) && type.includes("text/html")) {
+  if (!isClientHost(finalUrl.hostname, reviewDomain(client)) && type.includes("text/html")) {
     const moved = finalUrl.hostname.replace(/^www\./, "");
-    return page(`${client.name}'s site now lives at <b>${moved}</b>. MMG Studio needs to update the website domain for this review link (Settings → Website Domain → ${moved}).`, 409);
+    const field = client.integrations.reviewSite?.domain ? "Review site" : "Website Domain";
+    return page(`${client.name}'s site now lives at <b>${moved}</b>. MMG Studio needs to update the website domain for this review link (Settings → ${field} → ${moved}).`, 409);
   }
   // Anything that isn't a page (PDFs, images) opens directly rather than through the proxy.
   if (!type.includes("text/html")) return Response.redirect(finalUrl.href, 302);
 
-  const html = rewrite(await res.text(), finalUrl, req.nextUrl.origin, token, client.domain);
+  const html = rewrite(await res.text(), finalUrl, req.nextUrl.origin, token, client);
   return new Response(html, {
     status: res.status,
     headers: {
