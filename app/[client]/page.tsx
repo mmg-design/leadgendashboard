@@ -162,6 +162,7 @@ interface ClientConfig {
       previewUrl?: string;
     };
     site?: { platform: Platform };
+    reviewSite?: { domain: string };
   };
   goals?: GoalConfig[];
   actionItemsState?: { dismissed: string[]; order: string[] };
@@ -175,6 +176,7 @@ type SettingsIntegrations = {
   seRanking: { enabled: boolean; projectId: string };
   clickup: { enabled: boolean; listIds: string[]; engagementStartDate?: string };
   posthog: { enabled: boolean; projectId: string; host?: string };
+  reviewSite: { domain: string };
   site?: { platform: Platform };
   // Only sent with a newly pasted token or to disconnect; otherwise the saved one is kept.
   webflow?: { enabled: boolean; siteId: string; apiToken?: string };
@@ -259,6 +261,7 @@ export default function ClientDashboard() {
   const [settingsForm, setSettingsForm] = useState({
     name: "",
     domain: "",
+    reviewSite: "", // staging site shown in the review tool; blank = the live domain
     iconUrl: "",
     gaPropertyId: "",
     clarityProjectId: "",
@@ -303,6 +306,7 @@ export default function ClientDashboard() {
       setSettingsForm({
         name: clientConfig.name || "",
         domain: clientConfig.domain || "",
+        reviewSite: clientConfig.integrations?.reviewSite?.domain || "",
         iconUrl: clientConfig.iconUrl || "",
         gaPropertyId: clientConfig.integrations?.googleAnalytics?.propertyId || "",
         clarityProjectId: clientConfig.integrations?.clarity?.projectId || "",
@@ -413,6 +417,8 @@ export default function ClientDashboard() {
         posthog: settingsForm.posthogProjectId
           ? { enabled: true, projectId: settingsForm.posthogProjectId, host: settingsForm.posthogHost || undefined }
           : { enabled: false, projectId: "" },
+        // Blank clears it, so the review tool goes back to the live domain.
+        reviewSite: { domain: settingsForm.reviewSite.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "") },
         ...(platform ? { site: { platform } } : {}),
         ...(disconnect === "webflow"
           ? { webflow: { enabled: false, siteId: "" } }
@@ -770,6 +776,17 @@ export default function ClientDashboard() {
                     className="w-full px-3 py-2 text-[15px] border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-[#001A2E]/20 focus:border-[#001A2E]/30"
                   />
                   <p className="text-[12px] text-[#097388]/75 mt-0.5">The live site&apos;s domain. Used to match Search Console, Clarity, and AI citations.</p>
+                </div>
+                <div>
+                  <label className="text-[14px] font-medium text-foreground/70 mb-1 block">Review site <span className="font-normal text-foreground/50">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={settingsForm.reviewSite}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, reviewSite: e.target.value })}
+                    placeholder="client.webflow.io"
+                    className="w-full px-3 py-2 text-[15px] border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-[#001A2E]/20 focus:border-[#001A2E]/30"
+                  />
+                  <p className="text-[12px] text-[#097388]/75 mt-0.5">A staging site to show on the client&apos;s review link instead of the live one. Only the review link uses it: data and existing comments stay as they are. Leave blank to review the live site.</p>
                 </div>
                 <div>
                   <label className="text-[14px] font-medium text-foreground/70 mb-1 block">Project Icon</label>

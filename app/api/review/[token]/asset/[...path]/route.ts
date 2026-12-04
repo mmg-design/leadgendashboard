@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clientForToken, isClientHost, siteOrigin } from "@/lib/feedback";
+import { clientForToken, isReviewHost, reviewDomain, siteOrigin } from "@/lib/feedback";
 import { assetPath, CSS_FILE, FONT_FILE, rewriteCssUrls } from "@/lib/review-assets";
 
 // Passes a client's font files and stylesheets through to the review tool
@@ -13,8 +13,8 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { token, path } = await params;
   const client = await clientForToken(token);
   if (!client) return new NextResponse(null, { status: 404 });
-  const url = new URL(`${siteOrigin(client.domain)}/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`);
-  const isClient = (u: URL) => /^https?:$/.test(u.protocol) && isClientHost(u.hostname, client.domain);
+  const url = new URL(`${siteOrigin(reviewDomain(client))}/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`);
+  const isClient = (u: URL) => /^https?:$/.test(u.protocol) && isReviewHost(u.hostname, client);
   const isFont = FONT_FILE.test(url.pathname);
   const isCss = CSS_FILE.test(url.pathname);
   if (!isFont && !isCss) return new NextResponse(null, { status: 404 });

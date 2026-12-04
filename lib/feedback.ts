@@ -271,6 +271,18 @@ export async function openFeedbackCounts(): Promise<Record<string, number>> {
   return Object.fromEntries(res.rows.map((r) => [r.client_slug as string, Number(r.n)]));
 }
 
+// The site the review tool shows: the staging site when one is set, otherwise
+// the live domain. Nothing else should read reviewSite (see lib/clients.ts).
+export function reviewDomain(client: Pick<ClientConfig, "domain" | "integrations">) {
+  return client.integrations.reviewSite?.domain?.trim() || client.domain;
+}
+
+// Pages of the reviewed site or the live one: comments left before a staging
+// site was set point at the live site, and still open (by path) on staging.
+export function isReviewHost(hostname: string, client: Pick<ClientConfig, "domain" | "integrations">) {
+  return isClientHost(hostname, reviewDomain(client)) || isClientHost(hostname, client.domain);
+}
+
 export function siteOrigin(domain: string) {
   return `https://${domain.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
 }

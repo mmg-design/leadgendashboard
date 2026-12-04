@@ -114,6 +114,12 @@ export interface ClientConfig {
       slackChannel?: string;
       emailClients?: boolean;
     };
+    // The site the review tool shows, when it isn't the live domain (a staging
+    // build like client.webflow.io). Only the review tool uses it: Search
+    // Console, Clarity, SE Ranking, backlinks and the agents stay on domain.
+    reviewSite?: {
+      domain: string;
+    };
   };
   goals: GoalConfig[];
   actionItemsState: ActionItemsState;
