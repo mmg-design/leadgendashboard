@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import { getAnalyticsClient, conversionFilterFor } from "@/lib/ga-client";
 import { GA_LAG_DAYS } from "@/lib/data-lag";
 import { ghlAuth, ghlGoalResult, GhlError } from "@/lib/ghl";
+import { hubspotAuth, hubspotGoalResult, HubspotError } from "@/lib/hubspot";
 
 export async function GET(req: NextRequest) {
   const client = req.nextUrl.searchParams.get("client");
@@ -120,6 +121,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     const ghl = ghlAuth(config);
+    const hubspot = hubspotAuth(config);
     const goalResults = await Promise.all(
       goals.map(async (goal) => {
         if (goal.conversionType === "ghl_form") {
@@ -130,6 +132,18 @@ export async function GET(req: NextRequest) {
           } catch (err) {
             console.error("GHL submissions error:", err);
             const error = err instanceof GhlError ? err.message : "Couldn't reach GoHighLevel.";
+            return { ...base, count: 0, previousCount: 0, change: null, daily: [], sources: [], error };
+          }
+        }
+
+        if (goal.conversionType === "hubspot_form") {
+          const base = { id: goal.id, page: goal.conversionValue, label: goal.label };
+          if (!hubspot) return { ...base, count: 0, previousCount: 0, change: null, daily: [], sources: [], error: "Connect HubSpot in Settings." };
+          try {
+            return { ...base, ...(await hubspotGoalResult(hubspot, goal.conversionValue, days, GA_LAG_DAYS)) };
+          } catch (err) {
+            console.error("HubSpot submissions error:", err);
+            const error = err instanceof HubspotError ? err.message : "Couldn't reach HubSpot.";
             return { ...base, count: 0, previousCount: 0, change: null, daily: [], sources: [], error };
           }
         }

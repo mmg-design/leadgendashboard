@@ -146,6 +146,11 @@ interface ClientConfig {
       locationName?: string;
       hasApiToken?: boolean;
     };
+    hubspot?: {
+      enabled: boolean;
+      portalId?: string;
+      hasApiToken?: boolean;
+    };
     clickup?: {
       enabled: boolean;
       listIds: string[];
@@ -181,6 +186,7 @@ type SettingsIntegrations = {
   // Only sent with a newly pasted token or to disconnect; otherwise the saved one is kept.
   webflow?: { enabled: boolean; siteId: string; apiToken?: string };
   gohighlevel?: { enabled: boolean; locationId: string; apiToken?: string };
+  hubspot?: { enabled: boolean; apiToken?: string };
 };
 
 type ClientsResponse = {
@@ -275,6 +281,7 @@ export default function ClientDashboard() {
     webflowApiToken: "", // only ever holds a newly pasted token
     ghlLocationId: "",
     ghlApiToken: "", // only ever holds a newly pasted token
+    hubspotApiToken: "", // only ever holds a newly pasted token
   });
   // "Where is this website built?" (saved with the other settings).
   const [platform, setPlatform] = useState<Platform | null>(null);
@@ -320,6 +327,7 @@ export default function ClientDashboard() {
         webflowApiToken: "",
         ghlLocationId: clientConfig.integrations?.gohighlevel?.locationId || "",
         ghlApiToken: "",
+        hubspotApiToken: "",
       });
       const i = clientConfig.integrations;
       // Back from connecting GitHub: show the GitHub setup.
@@ -379,7 +387,7 @@ export default function ClientDashboard() {
     uploadIcon(e.dataTransfer.files?.[0]);
   }
 
-  async function handleSaveSettings(disconnect?: "webflow" | "gohighlevel") {
+  async function handleSaveSettings(disconnect?: "webflow" | "gohighlevel" | "hubspot") {
     setSaving(true);
     setSaveSuccess(false);
     setSaveError(null);
@@ -430,6 +438,11 @@ export default function ClientDashboard() {
           : settingsForm.ghlApiToken.trim()
           ? { gohighlevel: { enabled: true, locationId: settingsForm.ghlLocationId.trim(), apiToken: settingsForm.ghlApiToken.trim() } }
           : {}),
+        ...(disconnect === "hubspot"
+          ? { hubspot: { enabled: false } }
+          : settingsForm.hubspotApiToken.trim()
+          ? { hubspot: { enabled: true, apiToken: settingsForm.hubspotApiToken.trim() } }
+          : {}),
       };
 
       const res = await fetch("/api/clients", {
@@ -450,7 +463,7 @@ export default function ClientDashboard() {
       }
       if (res.ok) {
         setSaveSuccess(true);
-        setSettingsForm((f) => ({ ...f, webflowApiToken: "", ghlApiToken: "" }));
+        setSettingsForm((f) => ({ ...f, webflowApiToken: "", ghlApiToken: "", hubspotApiToken: "" }));
         setClientName(settingsForm.name);
         const data = await fetch("/api/clients").then((r) => r.json()) as ClientsResponse;
         const match = data.clients?.find((c) => c.slug === clientSlug);
@@ -966,6 +979,30 @@ export default function ClientDashboard() {
                       <>
                         {" "}
                         <button type="button" onClick={() => handleSaveSettings("gohighlevel")} className="underline hover:text-[#001A2E]">Disconnect</button>
+                      </>
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[14px] font-medium text-foreground/70 mb-1 block">HubSpot Private App Token</label>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={settingsForm.hubspotApiToken}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, hubspotApiToken: e.target.value })}
+                    placeholder={
+                      clientConfig?.integrations?.hubspot?.hasApiToken
+                        ? `Connected to HubSpot portal ${clientConfig.integrations.hubspot.portalId || ""}. Paste a new token to replace it.`
+                        : "Counts HubSpot form submissions as leads"
+                    }
+                    className="w-full px-3 py-2 text-[15px] border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-[#001A2E]/20 focus:border-[#001A2E]/30"
+                  />
+                  <p className="text-[12px] text-[#097388]/75 mt-0.5">
+                    Settings → Integrations → Private Apps → Create a private app, with the Forms scope.
+                    {clientConfig?.integrations?.hubspot?.hasApiToken && (
+                      <>
+                        {" "}
+                        <button type="button" onClick={() => handleSaveSettings("hubspot")} className="underline hover:text-[#001A2E]">Disconnect</button>
                       </>
                     )}
                   </p>

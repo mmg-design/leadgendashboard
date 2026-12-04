@@ -10,6 +10,7 @@ import {
 } from "@/lib/clients";
 import { tokenSites, WebflowError } from "@/lib/webflow";
 import { getLocation, GhlError } from "@/lib/ghl";
+import { getAccountInfo, HubspotError } from "@/lib/hubspot";
 
 function toSlug(name: string): string {
   return name
@@ -24,7 +25,7 @@ export async function GET() {
   return NextResponse.json({ clients: clients.map(withoutSecrets) });
 }
 
-// Replace the Clarity, Webflow, and GoHighLevel tokens with yes/no flags before anything reaches the browser.
+// Replace the Clarity, Webflow, GoHighLevel, and HubSpot tokens with yes/no flags before anything reaches the browser.
 function withoutSecrets(client: ClientConfig): ClientConfig {
   const integrations = { ...client.integrations };
   if (integrations.clarity) {
@@ -38,6 +39,10 @@ function withoutSecrets(client: ClientConfig): ClientConfig {
   if (integrations.gohighlevel) {
     const { apiToken, ...rest } = integrations.gohighlevel;
     integrations.gohighlevel = { ...rest, hasApiToken: !!apiToken };
+  }
+  if (integrations.hubspot) {
+    const { apiToken, ...rest } = integrations.hubspot;
+    integrations.hubspot = { ...rest, hasApiToken: !!apiToken };
   }
   return { ...client, integrations };
 }
@@ -187,6 +192,26 @@ export async function PATCH(req: NextRequest) {
         integrations.gohighlevel = { enabled: false, locationId: "" }; // disconnect
       } else {
         integrations.gohighlevel = current.integrations.gohighlevel ?? { enabled: false, locationId: "" };
+      }
+    }
+
+    // Same for HubSpot: a newly pasted token is checked against the account,
+    // whose portal ID and timezone are stored with it. No location concept -
+    // a Private App token is already scoped to one portal.
+    if (integrations?.hubspot) {
+      const newToken = typeof integrations.hubspot.apiToken === "string" ? integrations.hubspot.apiToken.trim() : "";
+      if (newToken) {
+        try {
+          const account = await getAccountInfo(newToken);
+          integrations.hubspot = { enabled: true, portalId: account.portalId, timezone: account.timezone || undefined, apiToken: newToken };
+        } catch (err) {
+          const message = err instanceof HubspotError ? err.message : "Couldn't reach HubSpot to check the token.";
+          return NextResponse.json({ error: message }, { status: 400 });
+        }
+      } else if (integrations.hubspot.enabled === false) {
+        integrations.hubspot = { enabled: false }; // disconnect
+      } else {
+        integrations.hubspot = current.integrations.hubspot ?? { enabled: false };
       }
     }
 

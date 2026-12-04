@@ -9,6 +9,7 @@ import { listEvents, type SiteEvent } from "./site-events";
 import { eventImpact } from "./event-impact";
 import { GA_LAG_DAYS, GSC_LAG_DAYS } from "./data-lag";
 import { ghlAuth, dailySubmissions } from "./ghl";
+import { hubspotAuth, dailySubmissions as hubspotDailySubmissions } from "./hubspot";
 import { getReviewLink, listFeedback } from "./feedback";
 
 // The client's progress page: a plain-language read of their results, built
@@ -264,13 +265,16 @@ async function gaDaily(config: ClientConfig, from: string, to: string) {
   const ga = getAnalyticsClient();
   const property = `properties/${propertyId}`;
   const dateRanges = [{ startDate: from, endDate: to }];
-  // GoHighLevel form leads come from GHL's own records, not GA4.
+  // GoHighLevel and HubSpot form leads come from their own records, not GA4.
   const ghl = ghlAuth(config);
-  const gaGoals = config.goals.filter((g) => g.conversionType !== "ghl_form");
+  const hubspot = hubspotAuth(config);
+  const gaGoals = config.goals.filter((g) => g.conversionType !== "ghl_form" && g.conversionType !== "hubspot_form");
   const ghlGoals = ghl ? config.goals.filter((g) => g.conversionType === "ghl_form") : [];
-  const [visits, ghlDays, ...goals] = await Promise.all([
+  const hubspotGoals = hubspot ? config.goals.filter((g) => g.conversionType === "hubspot_form") : [];
+  const [visits, ghlDays, hubspotDays, ...goals] = await Promise.all([
     ga.runReport({ property, dateRanges, dimensions: [{ name: "date" }], metrics: [{ name: "sessions" }], limit: 2000 }),
     Promise.all(ghlGoals.map((goal) => dailySubmissions(ghl!, goal.conversionValue, from, to))),
+    Promise.all(hubspotGoals.map((goal) => hubspotDailySubmissions(hubspot!, goal.conversionValue, from, to))),
     ...gaGoals.map((goal) =>
       ga.runReport({ property, dateRanges, dimensions: [{ name: "date" }], metrics: [{ name: "eventCount" }], dimensionFilter: conversionFilterFor(goal), limit: 2000 })
     ),
@@ -279,6 +283,7 @@ async function gaDaily(config: ClientConfig, from: string, to: string) {
   const leadsByDay = new Map<string, number>();
   for (const g of goals) for (const r of rows(g)) leadsByDay.set(r.date, (leadsByDay.get(r.date) || 0) + r.v);
   for (const byDay of ghlDays) for (const [date, d] of byDay) leadsByDay.set(date, (leadsByDay.get(date) || 0) + d.count);
+  for (const byDay of hubspotDays) for (const [date, d] of byDay) leadsByDay.set(date, (leadsByDay.get(date) || 0) + d.count);
   return {
     visits: rows(visits),
     leads: config.goals.length ? [...leadsByDay].map(([date, v]) => ({ date, v })) : null,

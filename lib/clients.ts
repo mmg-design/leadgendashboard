@@ -1,13 +1,14 @@
 import { getDb } from "./db";
 
-export type ConversionType = "pageview" | "event" | "click" | "form_submit" | "scroll_depth" | "time_on_page" | "ghl_form";
+export type ConversionType = "pageview" | "event" | "click" | "form_submit" | "scroll_depth" | "time_on_page" | "ghl_form" | "hubspot_form";
 
 // Trigger types the dashboard owns end-to-end (fired by our own snippet, no
 // pre-existing GA4/GTM setup required). "pageview" and "event" are the two
 // exceptions: pageview uses GA4's automatic page_view, and "event" reads back
 // a real event a client already had instrumented before this system existed.
-// "ghl_form" isn't GA4 at all: its conversionValue is a GoHighLevel form ID,
-// counted from GHL's own submission records (see lib/ghl.ts).
+// "ghl_form" and "hubspot_form" aren't GA4 at all: their conversionValue is a
+// GoHighLevel or HubSpot form ID, counted from that CRM's own submission
+// records (see lib/ghl.ts and lib/hubspot.ts).
 export const SNIPPET_TRIGGER_TYPES: ConversionType[] = ["click", "form_submit", "scroll_depth", "time_on_page"];
 
 export interface GoalConfig {
@@ -88,6 +89,16 @@ export interface ClientConfig {
       enabled: boolean;
       locationId: string;
       locationName?: string;
+      timezone?: string;
+      apiToken?: string;
+      hasApiToken?: boolean;
+    };
+    // HubSpot Private App token, for "hubspot_form" lead events. Never reaches
+    // the browser (swapped for hasApiToken); the portal ID and timezone are
+    // looked up from the account when the token is saved.
+    hubspot?: {
+      enabled: boolean;
+      portalId?: string;
       timezone?: string;
       apiToken?: string;
       hasApiToken?: boolean;
