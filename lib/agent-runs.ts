@@ -2,7 +2,7 @@ import { getDb } from "./db";
 import { getClient, type ClientConfig } from "./clients";
 import { getTask, type StoredTask } from "./agent-tasks";
 import type { AgentOutput } from "./agent-runner";
-import { addComment, getWorkTask, listComments, updateWorkTask, type WorkComment, type WorkTask } from "./work-tasks";
+import { addComment, getWorkTask, linkFeedbackCard, listComments, updateWorkTask, type WorkComment, type WorkTask } from "./work-tasks";
 import { notifyAgentResult } from "./work-access";
 import { GitHubApiError, GitHubAppError, ghApi } from "./github-app";
 
@@ -183,24 +183,26 @@ function buildBrief(work: WorkTask, config: ClientConfig, card: StoredTask | nul
 // ── Starting a run ──────────────────────────────────────────────────────────
 
 export async function startRun(opts: { workTaskId: number; feedback?: string | null; by: { id: number | null; name: string }; origin: string }): Promise<AgentRun> {
-  const work = await getWorkTask(opts.workTaskId);
-  if (!work) throw new RunError("Task not found.");
-  if (!work.clientSlug) throw new RunError("Pick a client first: agents work on a client's site.");
-  const config = await getClient(work.clientSlug);
+  const found = await getWorkTask(opts.workTaskId);
+  if (!found) throw new RunError("Task not found.");
+  if (!found.clientSlug) throw new RunError("Pick a client first: agents work on a client's site.");
+  const clientSlug = found.clientSlug;
+  const work = await linkFeedbackCard(found);
+  const config = await getClient(clientSlug);
   const exec = githubFor(config);
   if (!config || !exec) throw new RunError("This client's code isn't connected. Add its GitHub repo in the client's settings.");
 
   const runs = await listRuns(work.id);
   if (runs.some((r) => isActive(r.status))) throw new RunError("The agent is already working on this task.");
   const feedback = opts.feedback?.trim() ? opts.feedback.trim().slice(0, 4000) : null;
-  const [card, comments] = await Promise.all([work.agentTaskKey ? getTask(work.clientSlug, work.agentTaskKey) : null, listComments(work.id)]);
+  const [card, comments] = await Promise.all([work.agentTaskKey ? getTask(clientSlug, work.agentTaskKey) : null, listComments(work.id)]);
   const branch = `mmg-agent/task-${work.id}`;
   const brief = buildBrief(work, config, card, comments, feedback);
 
   const db = await getDb();
   const ins = await db.execute({
     sql: "INSERT INTO agent_runs (work_task_id, client_slug, repo, branch, round, feedback, origin, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    args: [work.id, work.clientSlug, exec.repo, branch, runs.length + 1, feedback, opts.origin, opts.by.id],
+    args: [work.id, clientSlug, exec.repo, branch, runs.length + 1, feedback, opts.origin, opts.by.id],
   });
   const id = Number(ins.lastInsertRowid);
   // GitHub can't call a laptop back, so local runs are picked up by polling.

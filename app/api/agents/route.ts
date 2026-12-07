@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getClient } from "@/lib/clients";
 import { lastScan, listTasks, saveScan, scanClient, scanIsStale, updateTask, type TaskStatus } from "@/lib/agent-tasks";
 import { agentModelName } from "@/lib/agent-llm";
-import { feedbackIdFromKey, syncFeedbackTasks } from "@/lib/feedback-tasks";
+import { feedbackIdFromKey, syncFeedbackTasks, syncWorkForFeedback } from "@/lib/feedback-tasks";
 import { getFeedback, getReviewLink, setFeedbackStatus, slackThreadFor } from "@/lib/feedback";
 import { queueFeedbackEmail } from "@/lib/feedback-email";
 import { notifyStatus } from "@/lib/slack";
@@ -76,6 +76,7 @@ export async function PATCH(req: NextRequest) {
     const token = await getReviewLink(slug, false);
     if (item && item.status !== next && client && token) {
       await setFeedbackStatus(feedbackId, next);
+      await syncWorkForFeedback(slug, feedbackId, next).catch((err) => console.error("Feedback Work sync failed:", err));
       await notifyStatus(await slackThreadFor(feedbackId), item, client.name, next, "MMG Studio", client.integrations.feedbackAlerts?.slackChannel);
       if (client.integrations.feedbackAlerts?.emailClients !== false) {
         await queueFeedbackEmail({ clientSlug: slug, feedbackId, audience: "client", event: "status", actor: "MMG Studio", body: next, link: `${req.nextUrl.origin}/review/${token}?c=${feedbackId}` });

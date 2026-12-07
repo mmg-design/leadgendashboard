@@ -4,7 +4,7 @@ import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState 
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Bot, CalendarDays, Clock, Maximize2, ExternalLink, Loader2, MessageSquare, Pencil, Play, Plus, Square, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, Bot, CalendarDays, Check, Clock, Maximize2, ExternalLink, Loader2, MessageSquare, Pencil, Play, Plus, Send, Square, Trash2, UserRound, X } from "lucide-react";
 import { clock, duration, refreshTimer, startTimerOn, stopTimer, useElapsed, useTimer } from "@/components/timer";
 import AccountMenu from "@/components/account-menu";
 import { Avatar, ClientLogo } from "@/components/avatar";
@@ -19,7 +19,7 @@ type Priority = "low" | "normal" | "high" | "urgent";
 interface Task {
   id: number; clientSlug: string | null; title: string; notes: string | null; status: Status; priority: Priority;
   assigneeId: number | null; agentTaskKey: string | null; pagePath: string | null; dueDate: string | null;
-  estimateMinutes: number | null; commentCount: number; completedAt: string | null; trackedSeconds?: number;
+  estimateMinutes: number | null; commentCount: number; completedAt: string | null; trackedSeconds?: number; source?: string;
   agentRun?: { status: RunStatus; round: number; prUrl: string | null; previewUrl: string | null } | null;
 }
 type RunStatus = "queued" | "running" | "finishing" | "done" | "no_changes" | "failed";
@@ -32,7 +32,7 @@ interface TimeEntry { id: number; memberId: number; memberName: string; memberPh
 interface Person { id: number; name: string; title: string; photoVersion?: string | null }
 interface Client { slug: string; name: string; logo?: string | null; agentMode?: "github" | "needs_token" | null }
 interface Comment { id: number; authorId: number | null; authorName: string; body: string; createdAt: string }
-interface AgentOut { summary?: string; proposedChange?: string; steps?: { title: string; detail: string }[] }
+interface AgentOut { summary?: string; proposedChange?: string; clientReply?: string; steps?: { title: string; detail: string }[] }
 
 const COLUMNS: { status: Status; label: string; dot: string }[] = [
   { status: "todo", label: "To do", dot: "#94a3b8" },
@@ -270,6 +270,7 @@ function TaskCard({ t, client, assignee, running, canTrack, timingSince, onTimer
       )}
       <div className="text-[15px] font-semibold leading-snug text-[#131B30]">{t.title}</div>
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+        {t.source === "feedback" && <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 font-medium text-violet-700"><MessageSquare size={11} />Client feedback</span>}
         {t.priority !== "normal" && <span className={`rounded-full border px-2 py-0.5 font-medium ${PRIORITY[t.priority].cls}`}>{PRIORITY[t.priority].label}</span>}
         {t.dueDate && <span className={`inline-flex items-center gap-1 ${overdue ? "text-red-600 font-medium" : "text-muted-foreground"}`}><CalendarDays size={12} />{t.dueDate}</span>}
         {t.commentCount > 0 && <span className="inline-flex items-center gap-1 text-muted-foreground"><MessageSquare size={12} />{t.commentCount}</span>}
@@ -414,7 +415,7 @@ function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose,
   onClose: () => void; onChanged: () => void; onRunAgent: () => void; onMove: (s: Status) => void;
   timingSince: string | null; canTrack: boolean; trackReason?: string; onTimer: () => void;
 }) {
-  const [detail, setDetail] = useState<{ task: Task; comments: Comment[]; agent: { key: string; status: string; output: AgentOut | null } | null } | null>(null);
+  const [detail, setDetail] = useState<{ task: Task; comments: Comment[]; agent: { key: string; status: string; output: AgentOut | null } | null; feedback: { url: string } | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [tick, setTick] = useState(0);
@@ -471,6 +472,11 @@ function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose,
                   <ClientLogo logo={clients.find((c) => c.slug === t.clientSlug)?.logo} name={clients.find((c) => c.slug === t.clientSlug)?.name || t.clientSlug} size={20} />
                   {clients.find((c) => c.slug === t.clientSlug)?.name || t.clientSlug}{t.pagePath ? ` · ${t.pagePath}` : ""} <ExternalLink size={12} />
                 </Link>
+              )}
+              {detail?.feedback && (
+                <a href={detail.feedback.url} target="_blank" rel="noreferrer" className="mt-1.5 ml-3 inline-flex items-center gap-1 text-[14px] font-medium text-violet-700 hover:underline">
+                  <MessageSquare size={13} /> Open the client&apos;s comment <ExternalLink size={12} />
+                </a>
               )}
             </div>
 
@@ -545,6 +551,7 @@ function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose,
                 <div className="space-y-3 text-[14px]">
                   {out.summary && <p className="leading-relaxed text-[#131B30]">{out.summary}</p>}
                   {out.proposedChange && <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg bg-white border border-border p-3 font-sans text-[14px] leading-relaxed text-[#131B30]">{out.proposedChange}</pre>}
+                  {!!out.clientReply?.trim() && detail?.feedback && <ClientReplyBox key={out.clientReply} text={out.clientReply} reviewUrl={detail.feedback.url} canSend={isOwner} />}
                   {!!out.steps?.length && (
                     <ol className="list-decimal space-y-1 pl-5 text-[#3E4F5E]">{out.steps.map((s, i) => <li key={i}><strong className="text-[#131B30]">{s.title}.</strong> {s.detail}</li>)}</ol>
                   )}
@@ -774,13 +781,55 @@ function MentionInput({ value, onChange, people, onSubmit }: { value: string; on
 }
 
 // Comment text with @Full Name tags highlighted.
+// Links in comments (drafts, previews, pull requests) open in a new tab.
+function WithLinks({ text }: { text: string }) {
+  return <>{text.split(/(https?:\/\/[^\s<>"”]+)/g).map((part, i) => (/^https?:\/\//.test(part)
+    ? <a key={i} href={part} target="_blank" rel="noreferrer" className="break-all font-medium text-[#0394B2] hover:underline">{part}</a>
+    : <span key={i}>{part}</span>))}</>;
+}
+
 function WithMentions({ text, people }: { text: string; people: Person[] }) {
   const names = people.map((p) => p.name).sort((a, b) => b.length - a.length);
-  if (!names.length) return <>{text}</>;
+  if (!names.length) return <WithLinks text={text} />;
   const pattern = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}))`, "g");
   return <>{text.split(pattern).map((part, i) => (part.startsWith("@") && names.includes(part.slice(1))
     ? <span key={i} className="rounded bg-[#0CA4C3]/10 px-1 font-semibold text-[#0F6E84]">{part}</span>
-    : <span key={i}>{part}</span>))}</>;
+    : <WithLinks key={i} text={part} />))}</>;
+}
+
+// The agent's drafted reply to a client comment: edit it, then post it in the
+// comment thread on the client's review link (and Slack).
+function ClientReplyBox({ text, reviewUrl, canSend }: { text: string; reviewUrl: string; canSend: boolean }) {
+  const [body, setBody] = useState(text);
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const m = reviewUrl.match(/\/review\/([^/?]+)\?c=(\d+)/);
+  async function send() {
+    if (!m) return;
+    setState("sending");
+    const res = await fetch(`/api/review/${m[1]}/${m[2]}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reply", body, authorName: "MMG Studio" }),
+    }).catch(() => null);
+    setState(res?.ok ? "sent" : "error");
+  }
+  return (
+    <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-3">
+      <span className="mb-1.5 block text-[13px] font-semibold text-[#131B30]">Reply to the client</span>
+      <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} disabled={!canSend || state === "sent"}
+        className="w-full min-h-[72px] rounded-lg border border-border bg-white px-3 py-2 text-[14px] outline-none focus:border-[#0CA4C3]/50" />
+      {canSend && m && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button onClick={send} disabled={state === "sending" || state === "sent" || !body.trim()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D475E] px-3 py-2 text-[13px] font-semibold text-white hover:bg-[#163a4d] disabled:opacity-50">
+            {state === "sending" ? <Loader2 size={14} className="animate-spin" /> : state === "sent" ? <Check size={14} /> : <Send size={14} />}
+            {state === "sent" ? "Sent to client" : "Send reply"}
+          </button>
+          {state === "error" && <span className="text-[13px] text-red-600">Couldn&apos;t send. Try again.</span>}
+          <span className="text-[12px] text-muted-foreground">Posts in the comment thread on their review link.</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // The agent carrying the task out in the client's code: each round's pull
