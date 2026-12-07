@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isTeamRequest } from "@/lib/viewer";
+import { clientReplyToWork, syncWorkForFeedback } from "@/lib/feedback-tasks";
 import { addReply, clientForToken, getFeedback, isStatus, savePhoto, setFeedbackStatus, slackThreadFor } from "@/lib/feedback";
 import { photoPath } from "@/lib/feedback-photo";
 import { queueFeedbackEmail } from "@/lib/feedback-email";
@@ -36,12 +37,14 @@ export async function POST(req: NextRequest, { params }: Params) {
     const authorEmail = typeof input.authorEmail === "string" ? input.authorEmail.trim().slice(0, 160) : null;
     if (typeof input.authorPhoto === "string") await savePhoto(client.slug, { name: author, email: authorEmail }, input.authorPhoto);
     await addReply(id, { body, authorName: author, authorEmail, isTeam });
+    if (!isTeam) await clientReplyToWork(client.slug, id, req.nextUrl.origin, { author, body }).catch((err) => console.error("Client reply to Work failed:", err));
     const photoRef = (await getFeedback(client.slug, id))?.replies.at(-1)?.authorPhoto;
     await notifyReply(thread, item, client.name, author, body, openUrl, { channel, photoUrl: photoRef ? `${req.nextUrl.origin}${photoPath(token, photoRef)}` : null });
     if (!isTeam || emailClients) await queueFeedbackEmail({ ...email, event: "reply", actor: author, body });
   } else if (input.action === "status" && isStatus(input.status)) {
     if (input.status === item.status) return NextResponse.json({ ok: true, comment: item });
     await setFeedbackStatus(id, input.status);
+    await syncWorkForFeedback(client.slug, id, input.status).catch((err) => console.error("Feedback Work sync failed:", err));
     await notifyStatus(thread, item, client.name, input.status, author || "Someone", channel);
     if (!isTeam || emailClients) await queueFeedbackEmail({ ...email, event: "status", actor: author || "Someone", body: input.status });
     if (input.status === "resolved") {

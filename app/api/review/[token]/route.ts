@@ -5,6 +5,7 @@ import { photoPath } from "@/lib/feedback-photo";
 import { queueFeedbackEmail, sweepFeedbackEmails } from "@/lib/feedback-email";
 import { notifyNewFeedback } from "@/lib/slack";
 import { progressPathFor } from "@/lib/portal";
+import { feedbackToWork } from "@/lib/feedback-tasks";
 
 // Public, link-scoped API behind a client's review link: read the comments on
 // their site and leave new ones. The token is the only credential.
@@ -87,6 +88,10 @@ export async function POST(req: NextRequest, { params }: Params) {
     const photoUrl = created.authorPhoto ? `${req.nextUrl.origin}${photoPath(token, created.authorPhoto)}` : null;
     const thread = await notifyNewFeedback(created, client.name, openUrl, { channel: client.integrations.feedbackAlerts?.slackChannel, photoUrl });
     if (thread) await setSlackThread(id, thread);
+    if (!isTeam && kind === "comment") {
+      // Lands on the Work board as an unassigned To do.
+      await feedbackToWork(client.slug, id, req.nextUrl.origin).catch((err) => console.error("Feedback to Work failed:", err));
+    }
     if (!isTeam) {
       await queueFeedbackEmail({ clientSlug: client.slug, feedbackId: id, audience: "team", event: kind, actor: authorName, body: kind === "comment" ? body : null, link: openUrl });
     }

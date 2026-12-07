@@ -24,6 +24,7 @@ export interface WorkTask {
   estimateMinutes: number | null;
   createdBy: number | null;
   source: string;
+  sourceRef: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -58,6 +59,7 @@ function rowToTask(r: Record<string, unknown>): WorkTask {
     estimateMinutes: r.estimate_minutes == null ? null : Number(r.estimate_minutes),
     createdBy: r.created_by == null ? null : Number(r.created_by),
     source: (r.source as string) || "manual",
+    sourceRef: (r.source_ref as string) || null,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
     completedAt: (r.completed_at as string) || null,
@@ -184,8 +186,18 @@ export async function isMentioned(taskId: number, memberId: number): Promise<boo
 // Agents tab, where the draft lives and can be applied. Needs a client.
 const IMPACT: Record<Priority, Impact> = { urgent: "high", high: "high", normal: "medium", low: "low" };
 
+// Client feedback tasks arrive unassigned, with their Agents card (feedback:<id>)
+// kept in source_ref. Handing one to an agent links that card, so the agent
+// works from the comment itself. Returns the task, linked or as it was.
+export async function linkFeedbackCard(task: WorkTask): Promise<WorkTask> {
+  if (task.agentTaskKey || task.source !== "feedback" || !task.sourceRef) return task;
+  return updateWorkTask(task.id, { agentTaskKey: task.sourceRef });
+}
+
 export async function linkAgentTask(task: WorkTask, delegatedBy: string): Promise<string> {
-  if (!task.clientSlug) throw new Error("Pick a client first: agents work on a client's site.");
+  const clientSlug = task.clientSlug;
+  if (!clientSlug) throw new Error("Pick a client first: agents work on a client's site.");
+  task = await linkFeedbackCard(task);
   // Assigned from an existing Agents card: that card already has its own type,
   // evidence and draft. Leave it as it is and run it.
   if (task.agentTaskKey && !task.agentTaskKey.startsWith("delegated-")) return task.agentTaskKey;
@@ -202,7 +214,7 @@ export async function linkAgentTask(task: WorkTask, delegatedBy: string): Promis
     ...(task.pagePath ? { path: task.pagePath } : {}),
     data: { workTaskId: task.id },
   };
-  await upsertManualTask(task.clientSlug, agentTask);
+  await upsertManualTask(clientSlug, agentTask);
   if (!task.agentTaskKey) await updateWorkTask(task.id, { agentTaskKey: key });
   return key;
 }
@@ -241,7 +253,11 @@ export function parseTaskInput(body: Record<string, unknown>): TaskInput | strin
 // The Work task that an Agents card was assigned through, if any.
 export async function workTaskForAgent(clientSlug: string, agentKey: string): Promise<WorkTask | null> {
   const db = await getDb();
-  const res = await db.execute({ sql: `${SELECT} WHERE t.client_slug = ? AND t.agent_task_key = ? ORDER BY t.id DESC LIMIT 1`, args: [clientSlug, agentKey] });
+  // A feedback task that hasn't been handed to an agent yet still belongs to its card.
+  const res = await db.execute({
+    sql: `${SELECT} WHERE t.client_slug = ? AND (t.agent_task_key = ? OR (t.agent_task_key IS NULL AND t.source_ref = ?)) ORDER BY t.id DESC LIMIT 1`,
+    args: [clientSlug, agentKey, agentKey],
+  });
   return res.rows[0] ? rowToTask(res.rows[0] as Record<string, unknown>) : null;
 }
 
@@ -251,7 +267,7 @@ export async function workTaskForCard(card: AgentTask & { status?: string }, cli
   assigneeId: number | null; createdBy: number | null; byName: string; context?: string; dueDate?: string | null;
 }): Promise<{ task: WorkTask; created: boolean }> {
   const existing = await workTaskForAgent(clientSlug, card.key);
-  if (existing) return { task: existing, created: false };
+  if (existing) return { task: existing.agentTaskKey ? existing : await updateWorkTask(existing.id, { agentTaskKey: card.key }), created: false };
   const notes = [opts.context ? `Context from ${opts.byName}: ${opts.context}` : "", card.why,
     card.evidence.length ? `Evidence:\n${card.evidence.map((e) => `- ${e}`).join("\n")}` : "",
     "From the Agents tab. Run the agent from this task, or open the Agents tab to review and apply its draft."].filter(Boolean).join("\n\n");

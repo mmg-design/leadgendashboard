@@ -1,6 +1,7 @@
 import { getDb } from "./db";
-import { getReviewLink, listFeedback, type Feedback } from "./feedback";
-import type { AgentTask, TaskStatus } from "./agent-tasks";
+import { getFeedback, getReviewLink, listFeedback, type Feedback, type FeedbackStatus } from "./feedback";
+import { upsertManualTask, type AgentTask, type TaskStatus } from "./agent-tasks";
+import { addComment, createWorkTask, updateWorkTask, workTaskForAgent, type WorkTask } from "./work-tasks";
 
 // Client feedback lives on its own tab; only unresolved comments show up in
 // the Agents queue. This keeps the two in step: open comments become tasks,
@@ -73,4 +74,70 @@ export async function syncFeedbackTasks(slug: string, appOrigin: string) {
       });
     }
   }
+}
+
+// ── Work board ───────────────────────────────────────────────────────────────
+// Every new client comment lands on the Work board as an unassigned To do. Its
+// Agents card is made at the same time (kept in source_ref) but not linked
+// until the owner hands the task to an agent, so the board shows it as nobody's
+// yet. Returns the task, or null when the comment is gone.
+// A client's reply counts too, even on a thread the team started (anyAuthor).
+export async function feedbackToWork(slug: string, feedbackId: number, appOrigin: string, opts: { anyAuthor?: boolean } = {}): Promise<WorkTask | null> {
+  const f = await getFeedback(slug, feedbackId);
+  if (!f || f.kind !== "comment" || (f.isTeam && !opts.anyAuthor)) return null;
+  const key = feedbackTaskKey(f.id);
+  const existing = await workTaskForAgent(slug, key);
+  if (existing) return existing;
+  const reviewUrl = `${appOrigin}/review/${await getReviewLink(slug)}`;
+  await upsertManualTask(slug, toTask(f, reviewUrl));
+  const short = f.body.replace(/\s+/g, " ").slice(0, 80);
+  const notes = [
+    `${f.authorName} commented on ${f.pagePath} (${DEVICE[f.device] || f.device}):`,
+    `“${f.body}”`,
+    ...(f.anchor?.text ? [`Pinned on: “${f.anchor.text.slice(0, 160)}”`] : []),
+    `Open the comment: ${reviewUrl}?c=${f.id}`,
+    "Assign it to someone, or hand it to the agent to draft the change and a reply to the client.",
+  ].join("\n\n");
+  return createWorkTask({
+    title: `Client feedback: “${short}${f.body.length > 80 ? "…" : ""}”`,
+    clientSlug: slug, notes, pagePath: f.pagePath, assigneeId: null, createdBy: null, source: "feedback", sourceRef: key,
+  });
+}
+
+// A client replied on a comment: the reply goes on its Work task (made now if
+// there isn't one), and a finished task goes back to To do.
+export async function clientReplyToWork(slug: string, feedbackId: number, appOrigin: string, reply: { author: string; body: string }) {
+  const existing = await workTaskForAgent(slug, feedbackTaskKey(feedbackId));
+  const task = existing || (await feedbackToWork(slug, feedbackId, appOrigin, { anyAuthor: true }));
+  if (!task) return;
+  await addComment(task.id, { id: null, name: `${reply.author} (client)` }, reply.body);
+  if (existing && task.status === "done") await updateWorkTask(task.id, { status: "todo" });
+}
+
+// Unresolved client comments that have no Work task yet (from before tasks were
+// made automatically) get one: open ones in To do, in-progress ones in In progress.
+export async function backfillFeedbackWork(appOrigin: string): Promise<number> {
+  const db = await getDb();
+  const res = await db.execute(`SELECT f.id, f.client_slug, f.status FROM feedback f
+    WHERE f.kind = 'comment' AND f.is_team = 0 AND f.status != 'resolved'
+      AND NOT EXISTS (SELECT 1 FROM work_tasks w WHERE w.client_slug = f.client_slug
+        AND (w.source_ref = 'feedback:' || f.id OR w.agent_task_key = 'feedback:' || f.id))
+    ORDER BY f.id`);
+  let made = 0;
+  for (const r of res.rows) {
+    const task = await feedbackToWork(r.client_slug as string, Number(r.id), appOrigin);
+    if (!task) continue;
+    if (r.status === "in_progress") await updateWorkTask(task.id, { status: "in_progress" });
+    made++;
+  }
+  return made;
+}
+
+// Keeps the Work task in step with the comment: resolved in the review tool
+// means done; reopened means back to To do.
+export async function syncWorkForFeedback(slug: string, feedbackId: number, status: FeedbackStatus) {
+  const task = await workTaskForAgent(slug, feedbackTaskKey(feedbackId));
+  if (!task) return;
+  if (status === "resolved" && task.status !== "done") await updateWorkTask(task.id, { status: "done" });
+  else if (status !== "resolved" && task.status === "done") await updateWorkTask(task.id, { status: "todo" });
 }

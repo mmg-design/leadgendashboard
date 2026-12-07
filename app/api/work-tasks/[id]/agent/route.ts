@@ -4,7 +4,7 @@ import { getClient } from "@/lib/clients";
 import { getTask, updateTask } from "@/lib/agent-tasks";
 import { runAgent } from "@/lib/agent-runner";
 import { AgentError } from "@/lib/agent-llm";
-import { getWorkTask, linkAgentTask, updateWorkTask } from "@/lib/work-tasks";
+import { addComment, getWorkTask, linkAgentTask, updateWorkTask } from "@/lib/work-tasks";
 import { canSee, notifyOwner } from "@/lib/work-access";
 
 export const maxDuration = 300;
@@ -27,6 +27,15 @@ export async function POST(req: NextRequest, { params }: Params) {
     if (!config || !task) return NextResponse.json({ error: "Client not found." }, { status: 404 });
     const output = await runAgent(task, config);
     await updateTask(work.clientSlug, key, { output, status: task.status === "applied" || task.status === "done" ? task.status : "drafted" });
+    // The draft comes back onto the task, with a link to where it lives.
+    const reviewUrl = typeof task.data?.reviewUrl === "string" ? task.data.reviewUrl : "";
+    const draftLink = `${req.nextUrl.origin}/work?task=${work.id}`;
+    await addComment(work.id, { id: null, name: "MMG agent" }, [
+      `Draft ready. ${output.summary}`,
+      output.clientReply ? `Reply drafted for the client (review and send it from this task):\n“${output.clientReply}”` : "",
+      `Draft: ${draftLink}`,
+      reviewUrl ? `Client's comment: ${reviewUrl}` : "",
+    ].filter(Boolean).join("\n\n"));
     const updated = work.status === "todo" || work.status === "in_progress" ? await updateWorkTask(work.id, { status: "review" }) : work;
     if (updated.status !== work.status) {
       notifyOwner({ kind: "status", from: work.status, to: updated.status }, updated, { name: `${viewer.name}'s agent`, isOwner: viewer.isOwner }, req.nextUrl.origin, config.name);
