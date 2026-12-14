@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     db.execute(`SELECT client_slug, task_key, task, status, output, created_at, updated_at FROM agent_tasks
                 WHERE ${includeClosed ? "status != 'resolved'" : "status IN ('open', 'drafted', 'applied')"}
                 ORDER BY created_at DESC LIMIT 1000`),
-    db.execute("SELECT id, client_slug, agent_task_key, assignee_id, status FROM work_tasks WHERE agent_task_key IS NOT NULL ORDER BY id"),
+    db.execute("SELECT id, client_slug, agent_task_key, assignee_id, status FROM work_tasks WHERE agent_task_key IS NOT NULL AND dismissed_at IS NULL ORDER BY id"),
     getAllClients(),
     listMembers(),
     latestRuns(),

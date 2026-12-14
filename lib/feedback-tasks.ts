@@ -105,13 +105,13 @@ export async function feedbackToWork(slug: string, feedbackId: number, appOrigin
 }
 
 // A client replied on a comment: the reply goes on its Work task (made now if
-// there isn't one), and a finished task goes back to To do.
+// there isn't one), and a finished or dismissed task goes back to To do.
 export async function clientReplyToWork(slug: string, feedbackId: number, appOrigin: string, reply: { author: string; body: string }) {
   const existing = await workTaskForAgent(slug, feedbackTaskKey(feedbackId));
   const task = existing || (await feedbackToWork(slug, feedbackId, appOrigin, { anyAuthor: true }));
   if (!task) return;
   await addComment(task.id, { id: null, name: `${reply.author} (client)` }, reply.body);
-  if (existing && task.status === "done") await updateWorkTask(task.id, { status: "todo" });
+  if (existing && (task.status === "done" || task.dismissedAt)) await updateWorkTask(task.id, { status: "todo", dismissed: false });
 }
 
 // Unresolved client comments that have no Work task yet (from before tasks were

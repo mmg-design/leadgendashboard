@@ -270,7 +270,8 @@ async function initSchema(db: Client) {
       source_ref TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')),
-      completed_at TEXT
+      completed_at TEXT,
+      dismissed_at TEXT -- taken off the board by the owner; kept so it can be undone and isn't made again
     );
     CREATE INDEX IF NOT EXISTS work_tasks_assignee ON work_tasks (assignee_id, status);
     CREATE INDEX IF NOT EXISTS work_tasks_client ON work_tasks (client_slug, status);
@@ -413,6 +414,15 @@ async function initSchema(db: Client) {
     await db.execute("SELECT slack_channel FROM feedback LIMIT 1");
   } catch {
     await db.execute("ALTER TABLE feedback ADD COLUMN slack_channel TEXT").catch((err) => {
+      if (!/duplicate column/i.test(String(err))) throw err;
+    });
+  }
+
+  // Migration: dismissed Work tasks (existing DBs). Same race as above.
+  try {
+    await db.execute("SELECT dismissed_at FROM work_tasks LIMIT 1");
+  } catch {
+    await db.execute("ALTER TABLE work_tasks ADD COLUMN dismissed_at TEXT").catch((err) => {
       if (!/duplicate column/i.test(String(err))) throw err;
     });
   }

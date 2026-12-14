@@ -683,10 +683,10 @@ export default function ClientDashboard() {
             {viewer && (
               <Link
                 href={`/work?client=${encodeURIComponent(clientSlug)}`}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[14px] font-medium text-muted-foreground transition-colors duration-200 hover:bg-muted/50 hover:text-foreground"
+                className="btn-mmg-blue inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 text-[15px]"
                 title="This client's tasks on the Work board"
               >
-                <ListChecks size={16} /> Work
+                <ListChecks size={17} /> Work
               </Link>
             )}
             {viewer?.isOwner && (
