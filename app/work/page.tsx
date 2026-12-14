@@ -9,6 +9,7 @@ import { clock, duration, refreshTimer, startTimerOn, stopTimer, useElapsed, use
 import AccountMenu from "@/components/account-menu";
 import { Avatar, ClientLogo } from "@/components/avatar";
 import AgentQueue from "@/components/agent-queue";
+import { ClientPicker, useBoardDrag } from "@/components/work-board";
 
 // Delegated work. The owner sees every task and creates them, handing each to a
 // team member, an agent, or both. Everyone else sees their own queue and moves
@@ -19,7 +20,7 @@ type Priority = "low" | "normal" | "high" | "urgent";
 interface Task {
   id: number; clientSlug: string | null; title: string; notes: string | null; status: Status; priority: Priority;
   assigneeId: number | null; agentTaskKey: string | null; pagePath: string | null; dueDate: string | null;
-  estimateMinutes: number | null; commentCount: number; completedAt: string | null; trackedSeconds?: number; source?: string;
+  estimateMinutes: number | null; commentCount: number; completedAt: string | null; dismissedAt?: string | null; trackedSeconds?: number; source?: string;
   agentRun?: { status: RunStatus; round: number; prUrl: string | null; previewUrl: string | null } | null;
 }
 type RunStatus = "queued" | "running" | "finishing" | "done" | "no_changes" | "failed";
@@ -73,6 +74,9 @@ function Work() {
   const [creating, setCreating] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [running, setRunning] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [dismissed, setDismissed] = useState<Task[] | null>(null); // the last ones dismissed, for Undo
+  const saving = useRef({ open: 0, count: 0 });
   const timer = useTimer();
   const timing = timer?.running?.taskId ?? null;
 
@@ -85,8 +89,13 @@ function Work() {
     reload();
   }
 
+  // A list fetched before a move finished saving is out of date: drop it, since
+  // that move reloads when it's done. Keeps cards from jumping back and forth.
   const reload = useCallback(() => {
-    api<NonNullable<typeof data>>("/api/work-tasks").then(setData).catch((e) => setError(e.message));
+    const at = saving.current.count;
+    api<NonNullable<typeof data>>("/api/work-tasks")
+      .then((d) => { if (!saving.current.open && saving.current.count === at) setData(d); })
+      .catch((e) => setError(e.message));
   }, []);
   useEffect(() => {
     let alive = true;
@@ -98,6 +107,35 @@ function Work() {
   const tasks = (data?.tasks || []).filter((t) =>
     (!clientFilter || t.clientSlug === clientFilter) &&
     (!personFilter || (personFilter === "agent" ? !!t.agentTaskKey && !t.assigneeId : personFilter === "none" ? !t.assigneeId : t.assigneeId === Number(personFilter))));
+
+  const openCounts = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const t of data?.tasks || []) if (t.clientSlug && t.status !== "done") n.set(t.clientSlug, (n.get(t.clientSlug) || 0) + 1);
+    return n;
+  }, [data]);
+  const picked = tasks.filter((t) => selected.has(t.id));
+  const { drag, over, ghost, boardProps } = useBoardDrag<Status>({ selected: new Set(picked.map((t) => t.id)), setSelected, onDrop: moveTasks });
+  const dragged = drag ? tasks.find((t) => t.id === drag.id) : undefined;
+  const dropOn = drag && over && tasks.some((t) => drag.ids.includes(t.id) && t.status !== over) ? over : null;
+
+  function pickClient(slug: string) {
+    setClientFilter(slug);
+    setSelected(new Set());
+    router.replace(`/work${slug ? `?client=${encodeURIComponent(slug)}` : ""}`, { scroll: false });
+  }
+
+  const anySelected = selected.size > 0;
+  useEffect(() => {
+    if (!anySelected) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelected(new Set()); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [anySelected]);
+  useEffect(() => {
+    if (!dismissed) return;
+    const t = setTimeout(() => setDismissed(null), 10_000);
+    return () => clearTimeout(t);
+  }, [dismissed]);
 
   const setOpen = (id: number | null) => router.replace(`/work${id ? `?task=${id}` : ""}${clientFilter ? `${id ? "&" : "?"}client=${encodeURIComponent(clientFilter)}` : ""}`, { scroll: false });
 
@@ -125,10 +163,40 @@ function Work() {
     }
   }
 
-  async function moveTask(id: number, status: Status) {
-    setData((d) => d && { ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, status } : t)) });
-    try { await api(`/api/work-tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }); } catch (e) { setError(e instanceof Error ? e.message : "Couldn't move it."); }
+  // Shows the change right away, saves it on every task, then reloads.
+  async function change(ids: number[], patch: { status: Status } | { dismissed: boolean }, show: (tasks: Task[]) => Task[]) {
+    saving.current.open++;
+    saving.current.count++;
+    setData((d) => d && { ...d, tasks: show(d.tasks) });
+    const results = await Promise.allSettled(ids.map((id) => api(`/api/work-tasks/${id}`, { method: "PATCH", body: JSON.stringify(patch) })));
+    saving.current.open--;
+    const failed = results.filter((r) => r.status === "rejected");
+    if (failed.length) {
+      const why = failed[0].reason instanceof Error ? failed[0].reason.message : "Something went wrong.";
+      setError(ids.length > 1 ? `${failed.length} of ${ids.length} tasks couldn't be saved. ${why}` : why);
+    }
     reload();
+  }
+
+  function moveTasks(ids: number[], status: Status) {
+    const moving = (data?.tasks || []).filter((t) => ids.includes(t.id) && t.status !== status).map((t) => t.id);
+    setSelected(new Set());
+    if (moving.length) change(moving, { status }, (all) => all.map((t) => (moving.includes(t.id) ? { ...t, status } : t)));
+  }
+
+  function dismissTasks(ids: number[]) {
+    const going = (data?.tasks || []).filter((t) => ids.includes(t.id));
+    if (!going.length) return;
+    setSelected(new Set());
+    setDismissed(going);
+    if (timing && ids.includes(timing)) toggleTimer(timing);
+    change(going.map((t) => t.id), { dismissed: true }, (all) => all.filter((t) => !ids.includes(t.id)));
+  }
+
+  function undoDismiss() {
+    if (!dismissed) return;
+    setDismissed(null);
+    change(dismissed.map((t) => t.id), { dismissed: false }, (all) => [...all.filter((t) => !dismissed.some((x) => x.id === t.id)), ...dismissed]);
   }
 
   return (
@@ -175,10 +243,7 @@ function Work() {
 
         {data && (
           <div className="flex flex-wrap gap-3">
-            <select className={`${fieldBase} min-w-[180px]`} value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} aria-label="Filter by client">
-              <option value="">All clients</option>
-              {data.clients.filter((c) => c.slug === clientFilter || data.tasks.some((t) => t.clientSlug === c.slug)).map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
-            </select>
+            <ClientPicker clients={data.clients} counts={openCounts} value={clientFilter} onChange={pickClient} />
             {data.isOwner && (
               <select className={`${fieldBase} min-w-[180px]`} value={personFilter} onChange={(e) => setPersonFilter(e.target.value)} aria-label="Filter by person">
                 <option value="">Everyone</option>
@@ -187,17 +252,19 @@ function Work() {
                 <option value="none">Unassigned</option>
               </select>
             )}
+            <p className="ml-auto hidden self-center text-[13px] text-muted-foreground [@media(hover:hover)]:lg:block">Drag a task to move it. Hold Shift and click to select several.</p>
           </div>
         )}
 
         {!data ? (
           <Loader2 className="animate-spin text-muted-foreground" />
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div {...boardProps} className="grid select-none gap-4 md:grid-cols-2 xl:grid-cols-4">
             {COLUMNS.map((col) => {
               const list = tasks.filter((t) => t.status === col.status);
               return (
-                <section key={col.status} className="rounded-2xl bg-white/60 backdrop-blur-sm border border-[#1D475E]/[0.07] p-3 min-h-[180px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_8px_24px_-12px_rgba(7,61,143,0.12)]">
+                <section key={col.status} data-col={col.status}
+                  className={`rounded-2xl backdrop-blur-sm border p-3 min-h-[180px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_8px_24px_-12px_rgba(7,61,143,0.12)] transition-[background-color,border-color] duration-200 ${dropOn === col.status ? "border-[#0CA4C3] bg-[#DDF3F8]" : "border-[#1D475E]/[0.07] bg-white/60"}`}>
                   <h2 className="flex items-center gap-2 px-1 pb-3 text-[14px] font-semibold text-[#131B30]">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: col.dot }} />{col.label}
                     <span className="ml-auto text-[13px] font-normal text-muted-foreground">{list.length}</span>
@@ -208,9 +275,12 @@ function Work() {
                         assignee={t.assigneeId ? person.get(t.assigneeId) : undefined} running={running.has(t.id)}
                         canTrack={!!timer?.canTrack && t.status !== "done" && (data.isOwner || t.assigneeId === data.me)}
                         timingSince={timing === t.id ? timer?.running?.startedAt ?? null : null}
-                        onTimer={() => toggleTimer(t.id)} onOpen={() => setOpen(t.id)} />
+                        selected={selected.has(t.id)} lifted={!!drag?.ids.includes(t.id)}
+                        onSelect={() => setSelected((s) => { const n = new Set(s); if (!n.delete(t.id)) n.add(t.id); return n; })}
+                        onDismiss={data.isOwner ? () => dismissTasks([t.id]) : undefined}
+                        onTimer={() => toggleTimer(t.id)} onOpen={() => { setSelected(new Set()); setOpen(t.id); }} />
                     ))}
-                    {list.length === 0 && <p className="px-1 py-4 text-[13px] text-muted-foreground">Nothing here.</p>}
+                    {list.length === 0 && <p className="px-1 py-4 text-[13px] text-muted-foreground">{drag ? "Drop here" : "Nothing here."}</p>}
                   </div>
                 </section>
               );
@@ -218,6 +288,41 @@ function Work() {
           </div>
         )}
       </main>
+
+      {drag && dragged && data && (
+        <div ref={ghost} aria-hidden className="pointer-events-none fixed left-0 top-0 z-[60]" style={{ width: drag.width }}>
+          <div className="relative rotate-[1.5deg]">
+            {drag.ids.length > 1 && <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-xl card-depth" />}
+            <TaskCard ghost t={dragged} client={data.clients.find((c) => c.slug === dragged.clientSlug)} assignee={dragged.assigneeId ? person.get(dragged.assigneeId) : undefined}
+              running={running.has(dragged.id)} canTrack={false} timingSince={null} onTimer={() => {}} onOpen={() => {}} />
+            {drag.ids.length > 1 && <span className="absolute -right-2 -top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-[#131B30] px-2 text-[13px] font-semibold text-white shadow-lg">{drag.ids.length}</span>}
+          </div>
+          {dropOn && <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#131B30] px-3 py-1.5 text-[13px] font-medium text-white shadow-lg"><span className="h-2 w-2 rounded-full" style={{ background: COLUMNS.find((c) => c.status === dropOn)?.dot }} />Move to {COLUMNS.find((c) => c.status === dropOn)?.label}</span>}
+        </div>
+      )}
+      {!drag && (picked.length > 0 || dismissed) && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex flex-col items-center gap-2 px-4">
+          {dismissed && (
+            <div role="status" className="pointer-events-auto flex items-center gap-4 rounded-xl bg-[#131B30] px-4 py-2.5 text-[14px] text-white shadow-2xl anim-rise">
+              {dismissed.length === 1 ? "Task dismissed" : `${dismissed.length} tasks dismissed`}
+              <button onClick={undoDismiss} className="font-semibold text-[#6FD3E8] hover:underline">Undo</button>
+            </div>
+          )}
+          {picked.length > 0 && (
+            <div role="toolbar" aria-label="Selected tasks" className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-2xl bg-[#131B30] p-2 text-[14px] text-white shadow-2xl anim-rise">
+              <span className="px-2.5 font-semibold tabular-nums">{picked.length} selected</span>
+              <span className="px-1 text-white/60">Move to</span>
+              {COLUMNS.map((c) => (
+                <button key={c.status} onClick={() => moveTasks(picked.map((t) => t.id), c.status)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors duration-150 hover:bg-white/15">
+                  <span className="h-2 w-2 rounded-full" style={{ background: c.dot }} />{c.label}
+                </button>
+              ))}
+              {data?.isOwner && <button onClick={() => dismissTasks(picked.map((t) => t.id))} className="ml-1 rounded-lg bg-white/10 px-3 py-1.5 font-medium transition-colors duration-150 hover:bg-white/20">Dismiss</button>}
+              <button onClick={() => setSelected(new Set())} aria-label="Clear selection" title="Clear selection (Esc)" className="rounded-lg p-2 transition-colors duration-150 hover:bg-white/15"><X size={16} /></button>
+            </div>
+          )}
+        </div>
+      )}
 
       {queueOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-[#011421]/40 backdrop-blur-[2px] anim-fade" onMouseDown={(e) => e.target === e.currentTarget && (setQueueOpen(false), reload())}>
@@ -237,7 +342,7 @@ function Work() {
         </div>
       )}
       {creating && data && (
-        <NewTask clients={data.clients} people={data.people} onClose={() => setCreating(false)}
+        <NewTask clients={data.clients} client={clientFilter} people={data.people} onClose={() => setCreating(false)}
           onCreated={(t, runNow) => { setCreating(false); reload(); if (runNow) runAgent(t.id, t.clientSlug); }} />
       )}
       {openId && data && (
@@ -246,22 +351,33 @@ function Work() {
           running={running.has(openId)} onClose={() => setOpen(null)} onChanged={() => { reload(); refreshTimer(); }}
           timingSince={timing === openId ? timer?.running?.startedAt ?? null : null} canTrack={!!timer?.canTrack} trackReason={timer?.reason}
           onTimer={() => toggleTimer(openId)}
-          onRunAgent={() => runAgent(openId)} onMove={(s) => moveTask(openId, s)} />
+          onRunAgent={() => runAgent(openId)} onMove={(s) => moveTasks([openId], s)} onDismiss={() => { dismissTasks([openId]); setOpen(null); }} />
       )}
     </div>
   );
 }
 
-function TaskCard({ t, client, assignee, running, canTrack, timingSince, onTimer, onOpen }: {
+function TaskCard({ t, client, assignee, running, canTrack, timingSince, selected, lifted, ghost, onSelect, onDismiss, onTimer, onOpen }: {
   t: Task; client?: Client; assignee?: Person; running: boolean; canTrack: boolean; timingSince: string | null; onTimer: () => void; onOpen: () => void;
+  selected?: boolean; onSelect?: () => void; onDismiss?: () => void;
+  lifted?: boolean; ghost?: boolean; // lifted: being dragged, so its place is dimmed. ghost: the copy under the cursor.
 }) {
   const overdue = t.dueDate && t.status !== "done" && t.dueDate < today();
   const elapsed = useElapsed(timingSince);
   const tracked = t.trackedSeconds || 0;
   const over = !!t.estimateMinutes && tracked > t.estimateMinutes * 60;
   return (
-    <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
-      className={`w-full text-left rounded-xl card-depth card-lift anim-rise p-3 cursor-pointer hover:border-[#0CA4C3]/40 ${timingSince ? "!border-[#0CA4C3] ring-2 ring-[#0CA4C3]/20" : ""}`}>
+    <div role="button" tabIndex={ghost ? -1 : 0} data-task={ghost ? undefined : t.id} aria-pressed={selected || undefined} onClick={onOpen}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.shiftKey && onSelect ? onSelect() : onOpen())}
+      className={`group relative w-full text-left rounded-xl card-depth p-3 cursor-pointer hover:border-[#0CA4C3]/40 ${ghost ? "shadow-2xl" : "card-lift anim-rise"} ${selected ? "!border-[#09809a] ring-2 ring-[#09809a]" : timingSince ? "!border-[#0CA4C3] ring-2 ring-[#0CA4C3]/20" : ""}`}
+      style={lifted ? { opacity: 0.35, animation: "none" } : undefined}>
+      {selected && <span className="absolute -left-2 -top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[#09809a] text-white ring-2 ring-white"><Check size={14} strokeWidth={3} /></span>}
+      {onDismiss && (
+        <button onClick={(e) => { e.stopPropagation(); onDismiss(); }} onKeyDown={(e) => e.stopPropagation()} aria-label={`Dismiss: ${t.title}`} title="Take it off the board"
+          className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-full border border-border bg-white px-2 py-1 text-[12px] font-medium text-[#3E4F5E] opacity-0 shadow-sm transition-opacity duration-150 hover:border-[#131B30] hover:bg-[#131B30] hover:text-white focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+          <X size={12} /><span className="[@media(hover:none)]:hidden">Dismiss</span>
+        </button>
+      )}
       {client && (
         <div className="mb-1.5 flex items-center gap-1.5 min-w-0">
           <ClientLogo logo={client.logo} name={client.name} size={16} />
@@ -304,11 +420,11 @@ function TaskCard({ t, client, assignee, running, canTrack, timingSince, onTimer
   );
 }
 
-function NewTask({ clients, people, onClose, onCreated }: {
-  clients: Client[]; people: Person[]; onClose: () => void; onCreated: (t: Task, runAgentNow: boolean) => void;
+function NewTask({ clients, client, people, onClose, onCreated }: {
+  clients: Client[]; client: string; people: Person[]; onClose: () => void; onCreated: (t: Task, runAgentNow: boolean) => void;
 }) {
   const [title, setTitle] = useState("");
-  const [clientSlug, setClientSlug] = useState("");
+  const [clientSlug, setClientSlug] = useState(client);
   const [notes, setNotes] = useState("");
   const [mode, setMode] = useState<"person" | "agent" | "both">("person");
   const [assigneeId, setAssigneeId] = useState("");
@@ -410,9 +526,9 @@ function NewTask({ clients, people, onClose, onCreated }: {
   );
 }
 
-function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose, onChanged, onRunAgent, onMove, timingSince, canTrack, trackReason, onTimer }: {
+function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose, onChanged, onRunAgent, onMove, onDismiss, timingSince, canTrack, trackReason, onTimer }: {
   id: number; isOwner: boolean; clients: Client[]; people: Person[]; agentMode: Client["agentMode"]; running: boolean;
-  onClose: () => void; onChanged: () => void; onRunAgent: () => void; onMove: (s: Status) => void;
+  onClose: () => void; onChanged: () => void; onRunAgent: () => void; onMove: (s: Status) => void; onDismiss: () => void;
   timingSince: string | null; canTrack: boolean; trackReason?: string; onTimer: () => void;
 }) {
   const [detail, setDetail] = useState<{ task: Task; comments: Comment[]; agent: { key: string; status: string; output: AgentOut | null } | null; feedback: { url: string } | null } | null>(null);
@@ -455,6 +571,7 @@ function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose,
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#1D475E]/[0.08] bg-white/80 px-5 py-3 backdrop-blur-md">
           <span className="text-[13px] font-medium text-muted-foreground">Task #{id}</span>
           <div className="flex items-center gap-1">
+            {isOwner && t && !t.dismissedAt && <button onClick={onDismiss} className="inline-flex items-center gap-1 rounded-full border border-border bg-white px-3 py-1.5 text-[13px] font-medium text-[#3E4F5E] hover:bg-slate-50">Dismiss</button>}
             {isOwner && t && <button onClick={remove} aria-label="Delete task" className="rounded-full p-2 text-red-600 hover:bg-red-50"><Trash2 size={16} /></button>}
             <button onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-slate-100"><X size={18} /></button>
           </div>
@@ -462,6 +579,12 @@ function TaskDrawer({ id, isOwner, clients, people, agentMode, running, onClose,
         {error && <p role="alert" className="mx-5 mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[14px] text-red-700">{error}</p>}
         {!t ? <div className="p-6"><Loader2 className="animate-spin text-muted-foreground" /></div> : (
           <div className="space-y-4 p-4">
+            {t.dismissedAt && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-white px-4 py-3 text-[14px] text-[#3E4F5E]">
+                This task was dismissed, so it isn&apos;t on the board.
+                {isOwner && <button onClick={() => patch({ dismissed: false })} className="shrink-0 font-semibold text-[#0394B2] hover:underline">Put it back</button>}
+              </div>
+            )}
             <div className="rounded-2xl card-depth p-4 anim-rise">
               {isOwner ? (
                 <input defaultValue={t.title} onBlur={(e) => e.target.value.trim() && e.target.value !== t.title && patch({ title: e.target.value })}

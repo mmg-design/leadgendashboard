@@ -28,6 +28,7 @@ export interface WorkTask {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  dismissedAt: string | null;
   commentCount: number;
 }
 
@@ -63,6 +64,7 @@ function rowToTask(r: Record<string, unknown>): WorkTask {
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
     completedAt: (r.completed_at as string) || null,
+    dismissedAt: (r.dismissed_at as string) || null,
     commentCount: Number(r.comment_count || 0),
   };
 }
@@ -75,7 +77,7 @@ const ORDER = `ORDER BY t.status = 'done', CASE t.priority WHEN 'urgent' THEN 0 
 
 export async function listWorkTasks(filter: { assigneeId?: number; clientSlug?: string; doneSinceDays?: number } = {}): Promise<WorkTask[]> {
   const db = await getDb();
-  const where: string[] = [];
+  const where: string[] = ["t.dismissed_at IS NULL"];
   const args: (string | number)[] = [];
   if (filter.assigneeId !== undefined) { where.push("t.assignee_id = ?"); args.push(filter.assigneeId); }
   if (filter.clientSlug) { where.push("t.client_slug = ?"); args.push(filter.clientSlug); }
@@ -102,6 +104,7 @@ export interface TaskInput {
   dueDate?: string | null;
   estimateMinutes?: number | null;
   status?: WorkStatus;
+  dismissed?: boolean;
 }
 
 export async function createWorkTask(input: TaskInput & { title: string; createdBy: number | null; source?: string; sourceRef?: string | null }): Promise<WorkTask> {
@@ -136,6 +139,7 @@ export async function updateWorkTask(id: number, patch: TaskInput & { agentTaskK
     set("status", patch.status);
     sets.push(patch.status === "done" ? "completed_at = COALESCE(completed_at, datetime('now'))" : "completed_at = NULL");
   }
+  if (patch.dismissed !== undefined) sets.push(`dismissed_at = ${patch.dismissed ? "datetime('now')" : "NULL"}`);
   if (sets.length) {
     sets.push("updated_at = datetime('now')");
     await db.execute({ sql: `UPDATE work_tasks SET ${sets.join(", ")} WHERE id = ?`, args: [...args, id] });
@@ -247,6 +251,7 @@ export function parseTaskInput(body: Record<string, unknown>): TaskInput | strin
     if (n !== null && (!Number.isFinite(n) || n < 0 || n > 100_000)) return "Estimate is in minutes.";
     out.estimateMinutes = n;
   }
+  if (body.dismissed !== undefined) out.dismissed = body.dismissed === true;
   return out;
 }
 
@@ -267,7 +272,8 @@ export async function workTaskForCard(card: AgentTask & { status?: string }, cli
   assigneeId: number | null; createdBy: number | null; byName: string; context?: string; dueDate?: string | null;
 }): Promise<{ task: WorkTask; created: boolean }> {
   const existing = await workTaskForAgent(clientSlug, card.key);
-  if (existing) return { task: existing.agentTaskKey ? existing : await updateWorkTask(existing.id, { agentTaskKey: card.key }), created: false };
+  // Handing out a card whose task was dismissed puts that task back on the board.
+  if (existing) return { task: existing.agentTaskKey && !existing.dismissedAt ? existing : await updateWorkTask(existing.id, { agentTaskKey: card.key, dismissed: false }), created: false };
   const notes = [opts.context ? `Context from ${opts.byName}: ${opts.context}` : "", card.why,
     card.evidence.length ? `Evidence:\n${card.evidence.map((e) => `- ${e}`).join("\n")}` : "",
     "From the Agents tab. Run the agent from this task, or open the Agents tab to review and apply its draft."].filter(Boolean).join("\n\n");

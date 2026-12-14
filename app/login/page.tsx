@@ -3,19 +3,48 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { ArrowRight, BarChart3, Bot, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, KeyRound, Loader2, Mail } from "lucide-react";
 
-// What the product does, framed for healthcare teams. Compliance wording stays
-// to what MMG Studio actually provides (approvals, change history, tracking
-// removed from review sessions); no certification claims.
-const POINTS = [
-  { Icon: Sparkles, title: "Search & AI visibility", text: "See how Google, ChatGPT, and Perplexity rank and recommend you." },
-  { Icon: BarChart3, title: "Patient journey analytics", text: "Follow every visit from first search to form fill." },
-  { Icon: Bot, title: "Growth agents", text: "Find what's holding the site back and get the fix drafted." },
-  { Icon: ShieldCheck, title: "Compliance in the loop", text: "Every change reviewed, approved, and documented. Tracking stays out of reviews." },
-];
+// The homepage, out of focus. This page is public, so it's a stand-in with the
+// same layout and blank cards: no client names, logos or counts are loaded here.
+function BlurredHomepage() {
+  return (
+    <div aria-hidden inert className="pointer-events-none absolute inset-0 select-none overflow-hidden">
+      <div className="absolute inset-0 scale-105 blur-[18px]">
+        <div className="absolute inset-x-0 top-0 h-[900px] bg-[radial-gradient(ellipse_60%_50%_at_20%_45%,rgba(74,162,192,0.16),transparent_70%),radial-gradient(ellipse_50%_45%_at_85%_15%,rgba(74,162,192,0.12),transparent_70%),linear-gradient(180deg,#F7FCFD_0%,#EEF7F9_60%,#F3FAFB_100%)]" />
+        <div className="relative px-4 pt-5 md:px-8">
+          <div className="mx-auto flex h-[68px] max-w-[1240px] items-center justify-between rounded-2xl border border-[#1D475E]/[0.08] bg-white px-5 shadow-[0_1px_4px_rgba(29,71,94,0.06),0_8px_24px_rgba(29,71,94,0.06)]">
+            <div className="flex items-center gap-2.5">
+              <Image src="/mmg-icon.png" alt="" width={32} height={32} className="rounded-lg" />
+              <span className="h-4 w-28 rounded bg-[#131B30]/80" />
+            </div>
+            <div className="flex items-center gap-3"><span className="btn-mmg-blue h-11 w-32" /><span className="size-9 rounded-full bg-[#1D475E]" /></div>
+          </div>
+        </div>
+        <div className="relative mx-auto max-w-[1240px] px-4 pt-16 md:px-8 md:pt-24">
+          <div className="mx-auto mb-16 max-w-4xl text-center md:mb-24">
+            <div className="mb-8 flex justify-center gap-3"><span className="h-9 w-32 rounded-lg bg-white shadow-sm" /><span className="h-9 w-48 rounded-lg bg-white shadow-sm" /></div>
+            <div className="text-balance font-headline text-[clamp(2.75rem,6.5vw,5.25rem)] leading-[1.04] tracking-[-0.03em] text-[#1D475E]">
+              Every number that grows your website, <span className="text-[#2B97B5]">in one view.</span>
+            </div>
+            <div className="mt-16 flex justify-center gap-3"><span className="btn-mmg-blue h-[52px] w-48" /><span className="btn-mmg-white h-[52px] w-52" /></div>
+          </div>
+          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {["#1D475E", "#4AA2C0", "#0F6E84"].map((color) => (
+              <div key={color} className="overflow-hidden rounded-xl bg-white shadow-[0_2px_8px_rgba(29,71,94,0.06),0_8px_24px_rgba(29,71,94,0.08)]">
+                <div className="aspect-[16/9] opacity-60" style={{ background: `linear-gradient(140deg, ${color}, #EAF5F7)` }} />
+                <div className="space-y-3 p-6"><div className="h-6 w-40 rounded bg-[#1D475E]/70" /><div className="h-4 w-28 rounded bg-[#5F7A8A]/40" /></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="absolute inset-0 bg-[#1D475E]/[0.12]" />
+    </div>
+  );
+}
 
-const AUDIENCES = ["Health systems", "Medicare & insurance", "Pharmacy", "Health tech", "Specialty practices"];
+const field = "w-full rounded-xl border border-border bg-white px-4 py-3.5 text-[16px] text-[#131B30] outline-none placeholder:text-[#5F7A8A] focus:border-[#0CA4C3]/50 focus:ring-2 focus:ring-[#0CA4C3]/15";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -50,99 +79,39 @@ export default function LoginPage() {
     }
   }
 
-  return (
-    <main className="min-h-screen bg-[#001A2E] grid lg:grid-cols-[1.15fr_1fr]">
-      {/* Brand panel */}
-      <section className="relative overflow-hidden px-6 py-10 md:px-14 md:py-14 flex flex-col">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_8%,rgba(12,164,195,0.28),transparent_36%),radial-gradient(circle_at_90%_85%,rgba(3,148,178,0.2),transparent_34%),linear-gradient(150deg,#001A2E_0%,#01384C_60%,#072732_100%)]" />
-        <div className="relative flex items-center gap-3">
-          <Image src="/mmg-icon.png" alt="MMG" width={38} height={38} className="rounded-lg" />
-          <span className="font-headline text-[24px] tracking-tight text-white">MMG Studio</span>
-        </div>
-        <div className="relative my-auto py-14 max-w-2xl">
-          <div className="text-[13px] font-medium uppercase tracking-[0.14em] text-[#45D7DF] mb-5">Built for healthcare websites</div>
-          <h1 className="font-headline text-[clamp(2.5rem,4.4vw,3.9rem)] leading-[1.04] tracking-[-0.03em] text-white">
-            The growth platform for healthcare websites.
-          </h1>
-          <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-white/70">
-            Visibility, patient-journey analytics, and compliant review in one place, for providers, health plans, pharmacies, and health tech.
-          </p>
-          <ul className="mt-9 grid gap-x-8 gap-y-5 sm:grid-cols-2">
-            {POINTS.map(({ Icon, title, text }) => (
-              <li key={title} className="flex gap-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.07] border border-white/10">
-                  <Icon size={16} className="text-[#45D7DF]" />
-                </span>
-                <span>
-                  <span className="block text-[15px] font-semibold text-white">{title}</span>
-                  <span className="block text-[14px] leading-relaxed text-white/65">{text}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-10 flex flex-wrap items-center gap-2">
-            <span className="text-[12px] font-medium uppercase tracking-[0.12em] text-white/45 mr-1">Made for</span>
-            {AUDIENCES.map((a) => (
-              <span key={a} className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[13px] text-white/75">{a}</span>
-            ))}
-          </div>
-        </div>
-        <p className="relative text-[13px] text-white/40">© {new Date().getFullYear()} MMG Studio</p>
-      </section>
+  const other = mode === "member" ? "Use the shared workspace password" : "Sign in with your email";
 
-      {/* Sign in */}
-      <section className="order-first lg:order-none flex items-center justify-center bg-[#F6F8F9] px-6 py-14 lg:rounded-l-[28px]">
-        <div className="w-full max-w-[400px]">
-          <h2 className="font-headline text-[34px] tracking-tight text-[#001A2E]">Sign in to MMG Studio</h2>
-          <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-            {mode === "member" ? "Welcome back. Sign in with your work email." : "Enter the shared workspace password to continue."}
-          </p>
-          <form onSubmit={submit} className="mt-8 space-y-4">
-            {mode === "member" && (
-              <div>
-                <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-foreground/75">Email</label>
-                <input
-                  id="email"
-                  type="email"
-                  autoFocus
-                  autoComplete="username"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  className="w-full rounded-xl border border-border bg-white px-4 py-3.5 text-[16px] outline-none focus:border-[#0CA4C3]/50 focus:ring-2 focus:ring-[#0CA4C3]/15"
-                />
-              </div>
-            )}
-            <div>
-              <label htmlFor="password" className="mb-1.5 block text-[13px] font-medium text-foreground/75">Password</label>
-              <input
-                id="password"
-                type="password"
-                autoFocus={mode === "shared"}
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="w-full rounded-xl border border-border bg-white px-4 py-3.5 text-[16px] outline-none focus:border-[#0CA4C3]/50 focus:ring-2 focus:ring-[#0CA4C3]/15"
-              />
-            </div>
-            {error && <p role="alert" className="text-[13px] text-red-600">{error}</p>}
-            <button
-              type="submit"
-              disabled={loading || !password || (mode === "member" && !email)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0CA4C3] px-4 py-3.5 text-[15px] font-semibold text-white hover:bg-[#0394B2] disabled:opacity-50 transition-colors"
-            >
-              {loading ? <Loader2 size={15} className="animate-spin" /> : <ArrowRight size={15} />}
-              {loading ? "Checking…" : "Sign in"}
-            </button>
-          </form>
+  return (
+    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[#F3FAFB] px-4 py-10">
+      <BlurredHomepage />
+      <div className="relative w-full max-w-[400px] rounded-2xl bg-white p-8 shadow-[0_30px_80px_-12px_rgba(1,20,33,0.45)] anim-pop" style={{ transformOrigin: "center" }}>
+        <h1 className="sr-only">Sign in to MMG Studio</h1>
+        {/* No visible copy by design: switching how you sign in is an icon with a tooltip. */}
+        <button
+          type="button"
+          onClick={() => { setMode(mode === "member" ? "shared" : "member"); setError(null); setPassword(""); }}
+          title={other}
+          aria-label={other}
+          className="absolute right-3 top-3 rounded-full p-2 text-[#5F7A8A] transition-colors duration-200 hover:bg-[#F3FAFB] hover:text-[#1D475E]"
+        >
+          {mode === "member" ? <KeyRound size={16} /> : <Mail size={16} />}
+        </button>
+        <Image src="/mmg-icon.png" alt="MMG Studio" width={52} height={52} priority className="mx-auto mb-7 rounded-xl" />
+        <form onSubmit={submit} className="space-y-3">
+          {mode === "member" && (
+            <input type="email" aria-label="Email" placeholder="Email" autoFocus autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} className={field} />
+          )}
+          <input key={mode} type="password" aria-label="Password" placeholder="Password" autoFocus={mode === "shared"} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className={field} />
+          {error && <p role="alert" className="text-center text-[14px] text-red-600">{error}</p>}
           <button
-            type="button"
-            onClick={() => { setMode(mode === "member" ? "shared" : "member"); setError(null); setPassword(""); }}
-            className="mt-5 text-[13px] font-medium text-[#0394B2] hover:underline"
+            type="submit"
+            disabled={loading || !password || (mode === "member" && !email)}
+            className="btn-mmg-blue flex w-full items-center justify-center gap-2 px-4 py-3.5 text-[16px] disabled:opacity-60"
           >
-            {mode === "member" ? "Use the shared workspace password instead" : "Sign in with your email instead"}
+            Sign in {loading ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
           </button>
-        </div>
-      </section>
+        </form>
+      </div>
     </main>
   );
 }
