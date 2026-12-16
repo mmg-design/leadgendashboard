@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { isTeamRequest } from "@/lib/viewer";
 import { clientForToken, createFeedback, getFeedback, isReviewHost, listFeedback, reviewDomain, savePhoto, setSlackThread, type Anchor, type Device } from "@/lib/feedback";
 import { photoPath } from "@/lib/feedback-photo";
@@ -6,6 +6,7 @@ import { queueFeedbackEmail, sweepFeedbackEmails } from "@/lib/feedback-email";
 import { notifyNewFeedback } from "@/lib/slack";
 import { progressPathFor } from "@/lib/portal";
 import { feedbackToWork } from "@/lib/feedback-tasks";
+import { summarizeAfterPause } from "@/lib/feedback-batches";
 
 // Public, link-scoped API behind a client's review link: read the comments on
 // their site and leave new ones. The token is the only credential.
@@ -89,8 +90,9 @@ export async function POST(req: NextRequest, { params }: Params) {
     const thread = await notifyNewFeedback(created, client.name, openUrl, { channel: client.integrations.feedbackAlerts?.slackChannel, photoUrl });
     if (thread) await setSlackThread(id, thread);
     if (!isTeam && kind === "comment") {
-      // Lands on the Work board as an unassigned To do.
+      // Joins the client's feedback card on the Work board.
       await feedbackToWork(client.slug, id, req.nextUrl.origin).catch((err) => console.error("Feedback to Work failed:", err));
+      after(() => summarizeAfterPause(id).catch((err) => console.error("Feedback summary failed:", err)));
     }
     if (!isTeam) {
       await queueFeedbackEmail({ clientSlug: client.slug, feedbackId: id, audience: "team", event: kind, actor: authorName, body: kind === "comment" ? body : null, link: openUrl });

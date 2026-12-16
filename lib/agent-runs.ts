@@ -2,6 +2,7 @@ import { getDb } from "./db";
 import { getClient, type ClientConfig } from "./clients";
 import { getTask, type StoredTask } from "./agent-tasks";
 import type { AgentOutput } from "./agent-runner";
+import { prepareBatchForAgent } from "./feedback-batches";
 import { addComment, getWorkTask, linkFeedbackCard, listComments, updateWorkTask, type WorkComment, type WorkTask } from "./work-tasks";
 import { notifyAgentResult } from "./work-access";
 import { GitHubApiError, GitHubAppError, ghApi } from "./github-app";
@@ -187,7 +188,7 @@ export async function startRun(opts: { workTaskId: number; feedback?: string | n
   if (!found) throw new RunError("Task not found.");
   if (!found.clientSlug) throw new RunError("Pick a client first: agents work on a client's site.");
   const clientSlug = found.clientSlug;
-  const work = await linkFeedbackCard(found);
+  const work = await linkFeedbackCard(await prepareBatchForAgent(found));
   const config = await getClient(clientSlug);
   const exec = githubFor(config);
   if (!config || !exec) throw new RunError("This client's code isn't connected. Add its GitHub repo in the client's settings.");

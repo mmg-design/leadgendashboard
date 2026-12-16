@@ -150,6 +150,8 @@ export async function updateWorkTask(id: number, patch: TaskInput & { agentTaskK
 export async function deleteWorkTask(id: number) {
   const db = await getDb();
   await db.execute({ sql: "DELETE FROM work_task_comments WHERE task_id = ?", args: [id] });
+  await db.execute({ sql: "DELETE FROM feedback_batch_items WHERE task_id = ?", args: [id] });
+  await db.execute({ sql: "DELETE FROM feedback_batches WHERE task_id = ?", args: [id] });
   await db.execute({ sql: "DELETE FROM work_tasks WHERE id = ?", args: [id] });
 }
 
@@ -190,11 +192,12 @@ export async function isMentioned(taskId: number, memberId: number): Promise<boo
 // Agents tab, where the draft lives and can be applied. Needs a client.
 const IMPACT: Record<Priority, Impact> = { urgent: "high", high: "high", normal: "medium", low: "low" };
 
-// Client feedback tasks arrive unassigned, with their Agents card (feedback:<id>)
-// kept in source_ref. Handing one to an agent links that card, so the agent
-// works from the comment itself. Returns the task, linked or as it was.
+// A task made for a single client comment keeps its Agents card (feedback:<id>)
+// in source_ref. Handing it to an agent links that card, so the agent works from
+// the comment itself. (A client's shared feedback card is linked by
+// prepareBatchForAgent instead.) Returns the task, linked or as it was.
 export async function linkFeedbackCard(task: WorkTask): Promise<WorkTask> {
-  if (task.agentTaskKey || task.source !== "feedback" || !task.sourceRef) return task;
+  if (task.agentTaskKey || task.source !== "feedback" || !task.sourceRef?.startsWith("feedback:")) return task;
   return updateWorkTask(task.id, { agentTaskKey: task.sourceRef });
 }
 
