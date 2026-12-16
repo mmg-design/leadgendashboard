@@ -276,6 +276,23 @@ async function initSchema(db: Client) {
     CREATE INDEX IF NOT EXISTS work_tasks_assignee ON work_tasks (assignee_id, status);
     CREATE INDEX IF NOT EXISTS work_tasks_client ON work_tasks (client_slug, status);
 
+    -- Client feedback shares one Work card per client. Which comment is on
+    -- which card, with a one-line summary of it; and the card's own summary.
+    -- auto_title is the last title we wrote, so a renamed card is left alone.
+    CREATE TABLE IF NOT EXISTS feedback_batch_items (
+      feedback_id INTEGER PRIMARY KEY,
+      task_id INTEGER NOT NULL,
+      summary TEXT,
+      added_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS feedback_batch_items_task ON feedback_batch_items (task_id);
+    CREATE TABLE IF NOT EXISTS feedback_batches (
+      task_id INTEGER PRIMARY KEY,
+      auto_title TEXT,
+      overview TEXT,
+      tried_at TEXT
+    );
+
     -- An agent carrying a Work task out in the client's code (GitHub): one row
     -- per attempt. Round 2+ are "send back" rounds on the same branch and PR.
     CREATE TABLE IF NOT EXISTS agent_runs (

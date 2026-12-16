@@ -22,6 +22,7 @@ export interface AgentOutput {
   findings?: { issue: string; likelyCause: string; fix: string }[];
   proposedChange?: string;
   clientReply?: string;
+  clientReplies?: { number: number; reply: string }[]; // one per comment, on a client's shared feedback card
   steps: { title: string; detail: string }[];
   // The exact Webflow changes this draft implies, checked against the live site.
   webflowPlan?: WebflowPlan | null;
@@ -110,6 +111,16 @@ const SCHEMAS: Record<string, JsonSchema> = {
     summary: SUMMARY,
     proposedChange: str("The exact change: new copy word-for-word, or the precise design/layout change. Ready to paste or hand to the designer."),
     clientReply: str("A short, friendly reply to the client (2-3 sentences) confirming what will change. Plain text, no sign-off."),
+    steps: STEPS,
+  }),
+  // Every open comment on a client's feedback card, in one go.
+  client_feedback_batch: obj({
+    summary: SUMMARY,
+    proposedChange: str("The exact change for every comment, each under its number and page (like '#12 · /pricing'): new copy word-for-word, or the precise design/layout change. Leave no comment out."),
+    clientReplies: arr(obj({
+      number: { type: "integer", description: "The comment's number, as given" },
+      reply: str("A short, friendly reply to that comment (1-3 sentences) confirming what will change, or asking the question that's blocking it. Plain text, no sign-off."),
+    }), "One reply per comment"),
     steps: STEPS,
   }),
   // Work handed to an agent from the Work page: do the task itself.
@@ -382,7 +393,20 @@ Pick the live page that best matches what ${task.path} used to be about (from it
       break;
     }
     case "client_feedback": {
-      const d = (task.data || {}) as { selector?: string | null; device?: string };
+      const d = (task.data || {}) as { selector?: string | null; device?: string; batch?: boolean; pages?: string[] };
+      if (d.batch) {
+        const pages = await Promise.all((d.pages || []).slice(0, 8).map((u) => fetchPage(u)));
+        prompt = `A client left these comments on their live website using MMG's review tool. Turn every one into the exact change.
+
+${task.why}
+
+The pages they're on:
+
+${pages.map((p) => pageBlock("Page", p)).join("\n\n")}
+
+Work out precisely what each comment asks for. A comment that's only a piece of text is usually the new wording for the element it's pinned on. In proposedChange, take the comments in page order and give each its own heading with its number: replacement copy word-for-word, or the exact design or layout change (which element, what to change, on which breakpoints). Where comments overlap, say so and make one change that covers them. If one is unclear, say what you'd assume and ask in its reply. Steps should say where to make the changes in Webflow (page, section, element, breakpoint), grouped so each page is only opened once, and to resolve each comment after publishing.`;
+        break;
+      }
       prompt = `A client left this comment on their live website using MMG's review tool. Turn it into the exact change.
 
 Client's comment (on ${task.path}, viewed on ${d.device || "desktop"}):
@@ -418,7 +442,7 @@ Microsoft Clarity shows visitors getting frustrated on this page. From the page'
     }
   }
 
-  const schema = task.type === "keyword_target" && task.data?.planned ? SCHEMAS.missing_page : SCHEMAS[task.type];
+  const schema = task.type === "keyword_target" && task.data?.planned ? SCHEMAS.missing_page : task.type === "client_feedback" && task.data?.batch ? SCHEMAS.client_feedback_batch : SCHEMAS[task.type];
   const extra = typeof task.data?.ownerContext === "string" ? task.data.ownerContext.trim() : "";
   if (extra) prompt += `\n\nExtra context from MMG's team (follow it where it applies):\n${extra}`;
   const { output, model } = await runStructured<Omit<AgentOutput, "model" | "generatedAt">>(system(config, about), prompt, schema);

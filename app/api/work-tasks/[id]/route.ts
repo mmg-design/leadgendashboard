@@ -3,6 +3,7 @@ import { getViewer } from "@/lib/viewer";
 import { getClient } from "@/lib/clients";
 import { getTask } from "@/lib/agent-tasks";
 import { deleteWorkTask, getWorkTask, isStatus, listComments, parseTaskInput, updateWorkTask } from "@/lib/work-tasks";
+import { batchDetail } from "@/lib/feedback-batches";
 import { canAccess, canSee, notifyAssignee, notifyOwner, viewerId } from "@/lib/work-access";
 
 type Params = { params: Promise<{ id: string }> };
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   if ("error" in r) return r.error;
   const { task } = r;
   const agent = task.agentTaskKey && task.clientSlug ? await getTask(task.clientSlug, task.agentTaskKey) : null;
-  // Client feedback: where the comment lives in the review tool, for the link and "Send reply".
+  // A task for one client comment: where it lives in the review tool, for the link and "Send reply".
   const card = agent || (task.source === "feedback" && task.sourceRef && task.clientSlug ? await getTask(task.clientSlug, task.sourceRef) : null);
   const reviewUrl = task.source === "feedback" && typeof card?.data?.reviewUrl === "string" ? card.data.reviewUrl : null;
   return NextResponse.json({
@@ -30,6 +31,8 @@ export async function GET(req: NextRequest, { params }: Params) {
     comments: await listComments(task.id),
     agent: agent ? { key: agent.key, status: agent.status, output: agent.output } : null,
     feedback: reviewUrl ? { url: reviewUrl } : null,
+    // A client's feedback card: every comment on it.
+    batch: await batchDetail(task, req.nextUrl.origin),
   });
 }
 

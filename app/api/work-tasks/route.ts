@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getViewer } from "@/lib/viewer";
 import { getAllClients } from "@/lib/clients";
 import { listMembers } from "@/lib/team";
@@ -8,6 +8,10 @@ import { trackedByTask } from "@/lib/time";
 import { logoUrl } from "@/lib/client-logo";
 import { executorFor, latestRuns, syncOpenRuns } from "@/lib/agent-runs";
 import { hasGitHubAccess } from "@/lib/github-app";
+import { batchCounts, summarizeBatches } from "@/lib/feedback-batches";
+
+// Long enough to write feedback summaries after the board has loaded.
+export const maxDuration = 300;
 
 // The owner sees every task and can create them; anyone else gets their own queue.
 export async function GET(req: NextRequest) {
@@ -15,11 +19,13 @@ export async function GET(req: NextRequest) {
   if (!viewer) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   const clientSlug = req.nextUrl.searchParams.get("client") || undefined;
   await syncOpenRuns().catch((err) => console.error("Agent run sync failed:", err));
-  const [tasks, clients, runs] = await Promise.all([
+  const [tasks, clients, runs, batches] = await Promise.all([
     listWorkTasks(viewer.isOwner ? { clientSlug } : { assigneeId: viewerId(viewer) ?? -1, clientSlug }),
     getAllClients(),
     latestRuns(),
+    batchCounts(),
   ]);
+  after(() => summarizeBatches().catch((err) => console.error("Feedback summaries failed:", err)));
   const access = await hasGitHubAccess();
   // Names, titles and photos only (for avatars and @mentions): rates never leave the Team page.
   const people = (await listMembers()).filter((m) => m.status === "active" || (viewer.isOwner && m.status === "invited"))
@@ -29,7 +35,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     tasks: tasks.map((t) => {
       const run = runs.get(t.id);
-      return { ...t, trackedSeconds: tracked.get(t.id) || 0, agentRun: run ? { status: run.status, round: run.round, prUrl: run.prUrl, previewUrl: run.previewUrl } : null };
+      return { ...t, trackedSeconds: tracked.get(t.id) || 0, batch: batches.get(t.id) || null, agentRun: run ? { status: run.status, round: run.round, prUrl: run.prUrl, previewUrl: run.previewUrl } : null };
     }),
     people,
     clients: clients.map((c) => ({ slug: c.slug, name: c.name, logo: logoUrl(c), agentMode: executorFor(c, access) })),
